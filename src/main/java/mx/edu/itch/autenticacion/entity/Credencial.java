@@ -1,0 +1,67 @@
+package mx.edu.itch.autenticacion.entity;
+
+import java.time.LocalDateTime;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+/**
+ * Tabla credenciales (contrato, seccion 8). usuario_id apunta a ms-usuarios sin llave foranea.
+ */
+@Entity
+@Table(name = "credenciales")
+@Getter
+@Setter
+@NoArgsConstructor
+public class Credencial {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "usuario_id", nullable = false, unique = true)
+    private Long usuarioId;
+
+    /** Numero de control, RFC o email (por eso 120, el mismo largo que el email en ms-usuarios). */
+    @Column(nullable = false, unique = true, length = 120)
+    private String username;
+
+    @Column(name = "password_hash", nullable = false, length = 100)
+    private String passwordHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private Rol rol;
+
+    @Column(name = "ultimo_acceso")
+    private LocalDateTime ultimoAcceso;
+
+    /** jti del ultimo token emitido. El logout lo borra y GET /validar lo revisa. */
+    @Column(name = "token_activo", length = 36)
+    private String tokenActivo;
+
+    /**
+     * Ultima vez que se uso el token (login o GET /validar). Si pasan mas de jwt.inactividad-minutos
+     * sin usarse, la sesion se cierra por inactividad.
+     */
+    @Column(name = "ultima_actividad")
+    private LocalDateTime ultimaActividad;
+
+    @Column(name = "fecha_creacion", nullable = false, updatable = false)
+    private LocalDateTime fechaCreacion;
+
+    @PrePersist
+    void alCrear() {
+        fechaCreacion = LocalDateTime.now();
+    }
+}

@@ -1,0 +1,25 @@
+package mx.edu.itch.autenticacion.dto;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+/**
+ * Lo que responde ms-usuarios (su UsuarioResponseDTO). Solo se leen los campos que usa este servicio;
+ * si ms-usuarios agrega campos nuevos, se ignoran y no se rompe nada.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+@Getter
+@Setter
+@NoArgsConstructor
+public class UsuarioRemotoResponseDTO {
+
+    private Long id;
+    private String email;
+    private String tipoUsuario;
+    private String estado;
+    /** Solo al crear: si ms-usuarios mando o no el correo de bienvenida. */
+    private String avisoCorreo;
+}
