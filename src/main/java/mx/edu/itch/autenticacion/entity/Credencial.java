@@ -57,6 +57,18 @@ public class Credencial {
     @Column(name = "ultima_actividad")
     private LocalDateTime ultimaActividad;
 
+    /**
+     * Contrasenas incorrectas seguidas. Un login correcto lo regresa a 0. Al llegar a
+     * seguridad.intentos-maximos la cuenta se bloquea y vuelve a 0.
+     * DEFAULT 0 para que las filas que ya existen queden en 0 al crear la columna.
+     */
+    @Column(name = "intentos_fallidos", nullable = false, columnDefinition = "INT NOT NULL DEFAULT 0")
+    private int intentosFallidos;
+
+    /** Hasta cuando no se puede iniciar sesion por intentos fallidos (null = no esta bloqueada). */
+    @Column(name = "bloqueada_hasta")
+    private LocalDateTime bloqueadaHasta;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 

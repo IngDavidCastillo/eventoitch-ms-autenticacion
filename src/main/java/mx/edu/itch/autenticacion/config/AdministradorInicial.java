@@ -71,7 +71,8 @@ public class AdministradorInicial implements ApplicationRunner {
             dto.setApellidos(apellidos);
             dto.setPassword(password);
             dto.setTipoUsuario(Rol.ADMINISTRADOR);
-            authService.registrarPorAdministrador(dto);
+            // Lo crea el sistema al arrancar (no hay un administrador que lo pida): solicitante null
+            authService.registrarPorAdministrador(dto, null);
             log.info("Administrador inicial: se creo el ADMINISTRADOR con username {}", rfc.toUpperCase());
         } catch (RuntimeException e) {
             log.warn("Administrador inicial: no se pudo revisar o crear ({}); se reintenta en el siguiente arranque",

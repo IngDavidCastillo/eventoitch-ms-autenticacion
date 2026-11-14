@@ -82,6 +82,11 @@ public class GlobalExceptionHandler {
         return respuesta(HttpStatus.FORBIDDEN, "SIN_PERMISO", mensaje, req, null);
     }
 
+    @ExceptionHandler(CuentaBloqueadaException.class)
+    public ResponseEntity<ErrorResponseDTO> cuentaBloqueada(CuentaBloqueadaException ex, HttpServletRequest req) {
+        return respuesta(HttpStatus.TOO_MANY_REQUESTS, "CUENTA_BLOQUEADA", ex.getMessage(), req, null);
+    }
+
     @ExceptionHandler(ServicioNoDisponibleException.class)
     public ResponseEntity<ErrorResponseDTO> servicioCaido(ServicioNoDisponibleException ex, HttpServletRequest req) {
         log.warn("{}: {}", ex.getMessage(), ex.getCause() != null ? ex.getCause().getMessage() : "");

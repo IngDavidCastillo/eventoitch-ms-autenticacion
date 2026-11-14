@@ -1,6 +1,7 @@
 package mx.edu.itch.autenticacion.service;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
 import mx.edu.itch.autenticacion.client.UsuariosClient;
+import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.JwtService;
 import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
@@ -24,8 +26,10 @@ import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
+import mx.edu.itch.autenticacion.entity.ResultadoAcceso;
 import mx.edu.itch.autenticacion.entity.Rol;
 import mx.edu.itch.autenticacion.exception.ConflictoException;
+import mx.edu.itch.autenticacion.exception.CuentaBloqueadaException;
 import mx.edu.itch.autenticacion.exception.NoAutenticadoException;
 import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.exception.SinPermisoException;
@@ -59,18 +63,41 @@ public class AuthService {
     @Value("${jwt.inactividad-minutos:15}")
     private long inactividadMinutos;
 
+    /** Contrasenas incorrectas seguidas antes de bloquear (SEGURIDAD_INTENTOS_MAXIMOS). */
+    @Value("${seguridad.intentos-maximos:5}")
+    private int intentosMaximos;
+
+    /** Cuanto dura el bloqueo (SEGURIDAD_BLOQUEO_MINUTOS). */
+    @Value("${seguridad.bloqueo-minutos:15}")
+    private long bloqueoMinutos;
+
+    private static final DateTimeFormatter HORA = DateTimeFormatter.ofPattern("HH:mm");
+
+    private final AccesoService accesoService;
+    private final AlertaSeguridadService alertaSeguridadService;
+
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
-    public AuthResponseDTO registrarPublico(RegistroRequestDTO dto) {
+    public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
         if (!ROLES_PUBLICOS.contains(dto.getTipoUsuario())) {
             throw new SinPermisoException(
                     "El registro publico solo permite cuentas ESTUDIANTE o INVITADO; las demas las crea un administrador");
         }
-        return registrar(dto);
+        AuthResponseDTO respuesta = registrar(dto);
+        // El registro deja la sesion abierta: cuenta como su primer acceso (asi ese navegador ya es "conocido")
+        accesoService.registrar(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto), ResultadoAcceso.EXITOSO,
+                cliente);
+        return respuesta;
     }
 
     /** POST /auth/admin/registro: un ADMINISTRADOR crea cuentas de cualquier rol. */
-    public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto) {
-        return registrar(dto);
+    public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto, UsuarioAutenticado solicitante) {
+        AuthResponseDTO respuesta = registrar(dto);
+        if (dto.getTipoUsuario() == Rol.ADMINISTRADOR) {
+            // Alerta 6: avisar a los demas administradores
+            alertaSeguridadService.nuevoAdministrador(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto),
+                    solicitante != null ? solicitante.usuarioId() : null);
+        }
+        return respuesta;
     }
 
     /** Flujo de registro paso a paso (contrato, seccion 8). */
@@ -141,15 +168,40 @@ public class AuthService {
         }
     }
 
-    /** POST /auth/login */
-    public AuthResponseDTO login(LoginRequestDTO dto) {
-        Credencial credencial = credencialRepository.findByUsernameIgnoreCase(dto.getUsername().trim())
-                .orElseThrow(() -> new NoAutenticadoException(CREDENCIALES_INCORRECTAS));
+    /**
+     * POST /auth/login. Cada intento (bueno o malo) se guarda en la tabla accesos.
+     * Bloqueo: seguridad.intentos-maximos contrasenas incorrectas seguidas bloquean la cuenta
+     * seguridad.bloqueo-minutos (429). Mientras este bloqueada no se revisa la contrasena,
+     * asi nadie puede seguir adivinando.
+     */
+    public AuthResponseDTO login(LoginRequestDTO dto, DatosCliente cliente) {
+        String username = dto.getUsername().trim();
+        Optional<Credencial> encontrada = credencialRepository.findByUsernameIgnoreCase(username);
+        if (encontrada.isEmpty()) {
+            // Mismo 401 que una contrasena mala: no se revela si el username existe
+            accesoService.registrar(null, username, ResultadoAcceso.USUARIO_INEXISTENTE, cliente);
+            throw new NoAutenticadoException(CREDENCIALES_INCORRECTAS);
+        }
+        Credencial credencial = encontrada.get();
+        LocalDateTime ahora = LocalDateTime.now();
+
+        // 1. Si esta bloqueada, ni siquiera se revisa la contrasena
+        if (credencial.getBloqueadaHasta() != null && credencial.getBloqueadaHasta().isAfter(ahora)) {
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.CUENTA_BLOQUEADA, cliente);
+            throw new CuentaBloqueadaException(mensajeBloqueo(credencial.getBloqueadaHasta()));
+        }
+
+        // 2. Contrasena incorrecta: suma un intento y, si llega al maximo, bloquea
         if (!passwordEncoder.matches(dto.getPassword(), credencial.getPasswordHash())) {
+            boolean seBloqueo = sumarIntentoFallido(credencial, ahora, cliente);
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.PASSWORD_INCORRECTA, cliente);
+            if (seBloqueo) {
+                throw new CuentaBloqueadaException(mensajeBloqueo(credencial.getBloqueadaHasta()));
+            }
             throw new NoAutenticadoException(CREDENCIALES_INCORRECTAS);
         }
 
-        // Un usuario INACTIVO en ms-usuarios no puede entrar (403)
+        // 3. Un usuario INACTIVO en ms-usuarios no puede entrar (403)
         UsuarioRemotoResponseDTO perfil;
         try {
             perfil = usuariosClient.buscarPorId(credencial.getUsuarioId());
@@ -157,6 +209,7 @@ public class AuthService {
             throw new NoAutenticadoException("El perfil de esta cuenta ya no existe");
         }
         if ("INACTIVO".equals(perfil.getEstado())) {
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.CUENTA_INACTIVA, cliente);
             throw new SinPermisoException("Tu cuenta esta inactiva, contacta al administrador");
         }
 
@@ -165,12 +218,47 @@ public class AuthService {
             credencial.setRol(Rol.valueOf(perfil.getTipoUsuario()));
         }
 
+        // 4. Login correcto. Antes de reemplazar la sesion se revisan las alertas 4 y 5
+        //    (necesitan saber como estaba la sesion anterior y si este lugar ya era conocido)
+        alertaSeguridadService.alIniciarSesion(credencial, cliente, ahora);
+
+        // Se borra el conteo de fallos y el bloqueo vencido
         String jti = jwtService.nuevoJti();
         credencial.setTokenActivo(jti);
-        credencial.setUltimoAcceso(LocalDateTime.now());
-        credencial.setUltimaActividad(credencial.getUltimoAcceso());
+        credencial.setUltimoAcceso(ahora);
+        credencial.setUltimaActividad(ahora);
+        credencial.setIntentosFallidos(0);
+        credencial.setBloqueadaHasta(null);
         credencialRepository.save(credencial);
+        accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.EXITOSO, cliente);
         return respuesta(credencial, jti);
+    }
+
+    /**
+     * Suma una contrasena incorrecta. Si llega a intentosMaximos, bloquea la cuenta bloqueoMinutos
+     * y regresa el contador a 0 (asi, al vencer el bloqueo, vuelve a tener todos sus intentos).
+     * Devuelve true si con este intento se bloqueo. intentosMaximos 0 o menos = sin bloqueo.
+     */
+    private boolean sumarIntentoFallido(Credencial credencial, LocalDateTime ahora, DatosCliente cliente) {
+        int intentos = credencial.getIntentosFallidos() + 1;
+        boolean seBloqueo = intentosMaximos > 0 && intentos >= intentosMaximos;
+        if (seBloqueo) {
+            credencial.setBloqueadaHasta(ahora.plusMinutes(bloqueoMinutos));
+            credencial.setIntentosFallidos(0);
+            log.warn("Cuenta {} bloqueada {} min por {} intentos fallidos", credencial.getUsername(), bloqueoMinutos,
+                    intentos);
+        } else {
+            credencial.setIntentosFallidos(intentos);
+        }
+        credencialRepository.save(credencial);
+        if (seBloqueo) {
+            alertaSeguridadService.cuentaBloqueada(credencial, intentos, cliente, ahora); // alerta 1
+        }
+        return seBloqueo;
+    }
+
+    private String mensajeBloqueo(LocalDateTime hasta) {
+        return "Tu cuenta esta bloqueada por intentos fallidos, intenta de nuevo a las " + hasta.format(HORA);
     }
 
     /** POST /auth/logout: borra token_activo si el token que llega es el ultimo emitido. */
@@ -223,13 +311,14 @@ public class AuthService {
 
     /** PUT /auth/password: solo su propia cuenta. */
     @Transactional
-    public void cambiarPassword(UsuarioAutenticado solicitante, PasswordRequestDTO dto) {
+    public void cambiarPassword(UsuarioAutenticado solicitante, PasswordRequestDTO dto, DatosCliente cliente) {
         Credencial credencial = obtener(solicitante);
         if (!passwordEncoder.matches(dto.getPasswordActual(), credencial.getPasswordHash())) {
             throw new ValidacionException("La contrasena actual no coincide");
         }
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencialRepository.save(credencial);
+        alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
     }
 
     private Credencial obtener(UsuarioAutenticado solicitante) {

@@ -1,0 +1,95 @@
+package mx.edu.itch.autenticacion.client;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import mx.edu.itch.autenticacion.dto.NotificacionRequestDTO;
+
+/**
+ * Manda las alertas de seguridad por correo a ms-notificaciones (companera), contrato seccion 8.
+ *
+ * - ms-notificaciones se busca en Eureka por su nombre. Si no esta registrado, no se manda nada.
+ * - Va en otro hilo y con tiempo limite: si ms-notificaciones falla, el login (o el cambio de contrasena)
+ *   NO falla; solo queda en el log.
+ * - ALERTAS_SEGURIDAD=false las apaga.
+ */
+@Component
+public class NotificacionClient {
+
+    /** spring.application.name de ms-notificaciones en Eureka. */
+    public static final String SERVICIO = "ms-notificaciones";
+
+    private static final Logger log = LoggerFactory.getLogger(NotificacionClient.class);
+
+    private final ObjectProvider<DiscoveryClient> discovery;
+    private final RestClient restClient;
+    private final boolean activas;
+
+    public NotificacionClient(ObjectProvider<DiscoveryClient> discovery,
+            @Value("${alertas.seguridad:true}") boolean activas) {
+        this.discovery = discovery;
+        this.activas = activas;
+        SimpleClientHttpRequestFactory fabrica = new SimpleClientHttpRequestFactory();
+        fabrica.setConnectTimeout(Duration.ofSeconds(3));
+        fabrica.setReadTimeout(Duration.ofSeconds(5));
+        this.restClient = RestClient.builder().requestFactory(fabrica).build();
+    }
+
+    /** Manda el correo en segundo plano. Nunca lanza excepcion. */
+    public void enviar(Long usuarioId, String titulo, String mensaje) {
+        if (!activas || usuarioId == null) {
+            return;
+        }
+        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, mensaje));
+    }
+
+    private void enviarAhora(Long usuarioId, String titulo, String mensaje) {
+        Optional<ServiceInstance> destino = instancia();
+        if (destino.isEmpty()) {
+            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} no esta registrado en Eureka", titulo, usuarioId,
+                    SERVICIO);
+            return;
+        }
+        URI url = destino.get().getUri().resolve("/api/notificaciones");
+        try {
+            restClient.post()
+                    .uri(url)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new NotificacionRequestDTO(usuarioId, titulo, mensaje, "EMAIL"))
+                    .retrieve()
+                    .toBodilessEntity();
+            log.info("Alerta \"{}\" enviada a {} para el usuario {}", titulo, SERVICIO, usuarioId);
+        } catch (Exception e) {
+            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
+                    e.getMessage());
+        }
+    }
+
+    private Optional<ServiceInstance> instancia() {
+        try {
+            DiscoveryClient cliente = discovery.getIfAvailable();
+            if (cliente == null) {
+                return Optional.empty();
+            }
+            List<ServiceInstance> instancias = cliente.getInstances(SERVICIO);
+            return instancias == null || instancias.isEmpty() ? Optional.empty() : Optional.of(instancias.get(0));
+        } catch (Exception e) {
+            log.warn("No se pudo consultar Eureka para {}: {}", SERVICIO, e.getMessage());
+            return Optional.empty();
+        }
+    }
+}

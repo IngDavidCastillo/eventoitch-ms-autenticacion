@@ -1,5 +1,7 @@
 package mx.edu.itch.autenticacion.controller;
 
+import java.util.List;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -8,16 +10,21 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
+import mx.edu.itch.autenticacion.dto.AccesoResponseDTO;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
+import mx.edu.itch.autenticacion.service.AccesoService;
 import mx.edu.itch.autenticacion.service.AuthService;
 
 /**
@@ -30,23 +37,28 @@ import mx.edu.itch.autenticacion.service.AuthService;
 public class AuthController {
 
     private final AuthService authService;
+    private final AccesoService accesoService;
 
     /** Publico: solo ESTUDIANTE o INVITADO. */
     @PostMapping("/registro")
-    public ResponseEntity<AuthResponseDTO> registro(@Valid @RequestBody RegistroRequestDTO dto) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrarPublico(dto));
+    public ResponseEntity<AuthResponseDTO> registro(@Valid @RequestBody RegistroRequestDTO dto,
+            HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(authService.registrarPublico(dto, DatosCliente.de(request)));
     }
 
     /** ADMINISTRADOR: cualquier rol. */
     @PostMapping("/admin/registro")
-    public ResponseEntity<AuthResponseDTO> registroPorAdministrador(@Valid @RequestBody RegistroRequestDTO dto) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrarPorAdministrador(dto));
+    public ResponseEntity<AuthResponseDTO> registroPorAdministrador(@Valid @RequestBody RegistroRequestDTO dto,
+            @AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrarPorAdministrador(dto, solicitante));
     }
 
     /** Publico. */
     @PostMapping("/login")
-    public AuthResponseDTO login(@Valid @RequestBody LoginRequestDTO dto) {
-        return authService.login(dto);
+    public AuthResponseDTO login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
+        // IP y navegador para la tabla accesos y las alertas de seguridad
+        return authService.login(dto, DatosCliente.de(request));
     }
 
     @PostMapping("/logout")
@@ -63,8 +75,15 @@ public class AuthController {
 
     @PutMapping("/password")
     public ResponseEntity<Void> cambiarPassword(@AuthenticationPrincipal UsuarioAutenticado solicitante,
-            @Valid @RequestBody PasswordRequestDTO dto) {
-        authService.cambiarPassword(solicitante, dto);
+            @Valid @RequestBody PasswordRequestDTO dto, HttpServletRequest request) {
+        authService.cambiarPassword(solicitante, dto, DatosCliente.de(request));
         return ResponseEntity.noContent().build();
+    }
+
+    /** Autenticado: sus propios accesos (login buenos y malos), mas recientes primero. Maximo 50. */
+    @GetMapping("/accesos")
+    public List<AccesoResponseDTO> accesos(@AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @RequestParam(defaultValue = "20") int limite) {
+        return accesoService.ultimos(solicitante.usuarioId(), limite);
     }
 }
