@@ -65,6 +65,10 @@ class AuthServiceLoginTest {
     AlertaSeguridadService alertaSeguridadService;
     @Mock
     PoliticaPassword politicaPassword;
+    @Mock
+    GeneradorPassword generadorPassword;
+    @Mock
+    mx.edu.itch.autenticacion.client.NotificacionClient notificacionClient;
 
     @InjectMocks
     AuthService authService;
@@ -76,6 +80,7 @@ class AuthServiceLoginTest {
     void preparar() {
         ReflectionTestUtils.setField(authService, "intentosMaximos", 5);
         ReflectionTestUtils.setField(authService, "bloqueoMinutos", 15L);
+        ReflectionTestUtils.setField(authService, "frontUrl", "http://localhost:5173");
         credencial = new Credencial();
         credencial.setUsuarioId(15L);
         credencial.setUsername("20520123");
@@ -231,6 +236,69 @@ class AuthServiceLoginTest {
                 .isInstanceOf(NoAutenticadoException.class);
         assertThat(credencial.getIntentosFallidos()).isEqualTo(1);
         verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    /** Un ADMINISTRADOR crea una cuenta DOCENTE nueva (sin contrasena = la genera el sistema). */
+    private mx.edu.itch.autenticacion.dto.RegistroRequestDTO prepararRegistroPorAdmin(String password) {
+        mx.edu.itch.autenticacion.dto.RegistroRequestDTO dto = new mx.edu.itch.autenticacion.dto.RegistroRequestDTO();
+        dto.setNombre("Luis");
+        dto.setTipoUsuario(Rol.DOCENTE);
+        dto.setPassword(password);
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(20L);
+        when(registroMapper.calcularUsername(dto)).thenReturn("LULU800101AB1");
+        when(credencialRepository.findByUsernameIgnoreCase("LULU800101AB1")).thenReturn(Optional.empty());
+        when(usuariosClient.crear(any())).thenReturn(perfil);
+        when(credencialRepository.findByUsuarioId(20L)).thenReturn(Optional.empty());
+        when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(passwordEncoder.encode(anyString())).thenReturn("hash-temporal");
+        return dto;
+    }
+
+    @Test
+    void cuentaCreadaPorAdminRecibeUsuarioYTemporalPorCorreoYNoAbreSesion() {
+        var dto = prepararRegistroPorAdmin(null);
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(true);
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<String> mensaje = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificacionClient).enviarYEsperar(eq(20L), anyString(), mensaje.capture());
+        assertThat(mensaje.getValue()).contains("Usuario: LULU800101AB1", "Contrasena temporal: Kx7mQ2pR9taB");
+        assertThat(r.getCredencialesEnviadas()).isTrue();
+        assertThat(r.getPasswordTemporal()).isNull(); // ya le llego por correo, no se le muestra al admin
+        assertThat(r.getToken()).isNull(); // no se abre sesion para la cuenta nueva
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().isDebeCambiarPassword()).isTrue();
+        assertThat(guardada.getValue().getTokenActivo()).isNull();
+    }
+
+    @Test
+    void siElCorreoNoSaleElAdminRecibeLaTemporalParaDarlaEnPersona() {
+        var dto = prepararRegistroPorAdmin(null);
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(false);
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        assertThat(r.getCredencialesEnviadas()).isFalse();
+        assertThat(r.getPasswordTemporal()).isEqualTo("Kx7mQ2pR9taB");
+    }
+
+    @Test
+    void siElAdminEscribeLaContrasenaNoSeMandaCorreoPeroQuedaTemporal() {
+        var dto = prepararRegistroPorAdmin("Docente2026x");
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        verify(notificacionClient, never()).enviarYEsperar(any(), anyString(), anyString());
+        verify(generadorPassword, never()).generar();
+        assertThat(r.getCredencialesEnviadas()).isNull();
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().isDebeCambiarPassword()).isTrue();
     }
 
     @Test

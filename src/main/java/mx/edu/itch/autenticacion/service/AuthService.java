@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
+import mx.edu.itch.autenticacion.client.NotificacionClient;
 import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.JwtService;
@@ -79,6 +80,12 @@ public class AuthService {
     private final AccesoService accesoService;
     private final AlertaSeguridadService alertaSeguridadService;
     private final PoliticaPassword politicaPassword;
+    private final GeneradorPassword generadorPassword;
+    private final NotificacionClient notificacionClient;
+
+    /** URL publica del front, para el enlace del correo de cuenta nueva (FRONT_URL). */
+    @Value("${front.url:http://localhost:5173}")
+    private String frontUrl;
 
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
     public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
@@ -86,26 +93,56 @@ public class AuthService {
             throw new SinPermisoException(
                     "El registro publico solo permite cuentas ESTUDIANTE o INVITADO; las demas las crea un administrador");
         }
-        AuthResponseDTO respuesta = registrar(dto);
+        if (dto.getPassword() == null || dto.getPassword().isBlank()) {
+            throw new ValidacionException("Hay datos faltantes o con formato incorrecto",
+                    List.of("password: es obligatoria"));
+        }
+        AuthResponseDTO respuesta = registrar(dto, false);
         // El registro deja la sesion abierta: cuenta como su primer acceso (asi ese navegador ya es "conocido")
         accesoService.registrar(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto), ResultadoAcceso.EXITOSO,
                 cliente);
         return respuesta;
     }
 
-    /** POST /auth/admin/registro: un ADMINISTRADOR crea cuentas de cualquier rol. */
+    /**
+     * POST /auth/admin/registro: un ADMINISTRADOR crea cuentas de cualquier rol. La contrasena siempre queda como
+     * temporal (la persona pone la suya en su primer login) y no se abre sesion (la respuesta no trae token).
+     * Si el administrador no escribe contrasena, el sistema genera una y la manda por correo con el usuario;
+     * si el correo no sale, la respuesta trae passwordTemporal para que el administrador se la de en persona.
+     */
     public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto, UsuarioAutenticado solicitante) {
-        AuthResponseDTO respuesta = registrar(dto);
+        boolean generada = dto.getPassword() == null || dto.getPassword().isBlank();
+        if (generada) {
+            dto.setPassword(generadorPassword.generar());
+        }
+        AuthResponseDTO respuesta = registrar(dto, true);
+        String username = registroMapper.calcularUsername(dto);
         if (dto.getTipoUsuario() == Rol.ADMINISTRADOR) {
             // Alerta 6: avisar a los demas administradores
-            alertaSeguridadService.nuevoAdministrador(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto),
+            alertaSeguridadService.nuevoAdministrador(respuesta.getUsuarioId(), username,
                     solicitante != null ? solicitante.usuarioId() : null);
+        }
+        if (generada) {
+            boolean enviado = notificacionClient.enviarYEsperar(respuesta.getUsuarioId(), "Tu cuenta de EventoITCH",
+                    "Hola " + dto.getNombre() + ", un administrador te creo una cuenta en EventoITCH.\n\n"
+                            + "Usuario: " + username + "\nContrasena temporal: " + dto.getPassword() + "\n\n"
+                            + "Entra en " + frontUrl.replaceAll("/+$", "") + "/login . La primera vez te pedira "
+                            + "cambiar la contrasena por una tuya; la temporal deja de servir en ese momento.\n\n"
+                            + "Equipo EventoITCH");
+            respuesta.setCredencialesEnviadas(enviado);
+            if (!enviado) {
+                // Sin correo: se la damos al administrador (solo en esta respuesta, nunca se guarda en claro)
+                respuesta.setPasswordTemporal(dto.getPassword());
+            }
         }
         return respuesta;
     }
 
-    /** Flujo de registro paso a paso (contrato, seccion 8). */
-    private AuthResponseDTO registrar(RegistroRequestDTO dto) {
+    /**
+     * Flujo de registro paso a paso (contrato, seccion 8). porAdministrador: la contrasena queda como temporal
+     * y no se abre sesion para la cuenta nueva (sin token).
+     */
+    private AuthResponseDTO registrar(RegistroRequestDTO dto, boolean porAdministrador) {
         // 1. Calcular el username y revisar que no exista
         String username = registroMapper.calcularUsername(dto);
         if (username == null) {
@@ -140,7 +177,8 @@ public class AuthService {
         credencial.setRol(dto.getTipoUsuario());
         credencial.setUltimoAcceso(LocalDateTime.now());
         credencial.setUltimaActividad(credencial.getUltimoAcceso());
-        credencial.setTokenActivo(jti);
+        credencial.setTokenActivo(porAdministrador ? null : jti);
+        credencial.setDebeCambiarPassword(porAdministrador);
         try {
             credencial = credencialRepository.saveAndFlush(credencial);
         } catch (RuntimeException e) {
@@ -150,7 +188,9 @@ public class AuthService {
         }
 
         // 5. Generar el JWT (y pasar el aviso del correo de bienvenida que mando ms-usuarios)
-        AuthResponseDTO respuesta = respuesta(credencial, jti);
+        AuthResponseDTO respuesta = porAdministrador
+                ? new AuthResponseDTO(null, null, 0, credencial.getUsuarioId(), credencial.getRol())
+                : respuesta(credencial, jti);
         respuesta.setAvisoCorreo(perfil.getAvisoCorreo());
         return respuesta;
     }

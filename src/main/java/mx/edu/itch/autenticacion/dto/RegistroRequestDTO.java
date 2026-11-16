@@ -41,8 +41,8 @@ public class RegistroRequestDTO {
     @NotNull(message = "es obligatorio")
     private Rol tipoUsuario;
 
-    /** BCrypt solo usa los primeros 72 bytes, por eso el maximo. */
-    @NotBlank(message = "es obligatorio")
+    /** BCrypt solo usa los primeros 72 bytes, por eso el maximo. Obligatoria en el registro publico; si un ADMINISTRADOR
+     * la deja vacia (null), el sistema genera una temporal y la manda por correo. */
     @Size(min = 8, max = 72, message = "debe tener de 8 a 72 caracteres")
     private String password;
 }

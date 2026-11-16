@@ -14,4 +14,7 @@ public interface CredencialRepository extends JpaRepository<Credencial, Long> {
     boolean existsByUsernameIgnoreCase(String username);
 
     Optional<Credencial> findByUsuarioId(Long usuarioId);
+
+    /** Enlace para restablecer la contrasena (se busca por la huella del token). */
+    Optional<Credencial> findByRestablecerHash(String restablecerHash);
 }
