@@ -22,6 +22,7 @@ import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AccesoResponseDTO;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
+import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
@@ -58,9 +59,21 @@ public class AuthController {
 
     /** Publico. */
     @PostMapping("/login")
-    public AuthResponseDTO login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
+    public ResponseEntity<Object> login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
         // IP y navegador para la tabla accesos y las alertas de seguridad
-        return authService.login(dto, DatosCliente.de(request));
+        AuthService.ResultadoLogin resultado = authService.login(dto, DatosCliente.de(request));
+        if (resultado.pendiente() != null) {
+            // 202: la contrasena es temporal, hay que cambiarla con POST /password/temporal
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(resultado.pendiente());
+        }
+        return ResponseEntity.ok(resultado.sesion());
+    }
+
+    /** Publico: cambiar la contrasena temporal (la puso un ADMINISTRADOR) por una propia. Responde el token. */
+    @PostMapping("/password/temporal")
+    public AuthResponseDTO cambiarPasswordTemporal(@Valid @RequestBody PasswordTemporalRequestDTO dto,
+            HttpServletRequest request) {
+        return authService.cambiarPasswordTemporal(dto, DatosCliente.de(request));
     }
 
     @PostMapping("/logout")

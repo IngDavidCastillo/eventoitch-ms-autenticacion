@@ -69,6 +69,13 @@ public class Credencial {
     @Column(name = "bloqueada_hasta")
     private LocalDateTime bloqueadaHasta;
 
+    /**
+     * true cuando un ADMINISTRADOR le puso una contrasena temporal: en el siguiente login no se da el token
+     * hasta que la persona ponga una suya. DEFAULT 0 para que las filas que ya existen queden en false.
+     */
+    @Column(name = "debe_cambiar_password", nullable = false, columnDefinition = "BIT(1) NOT NULL DEFAULT 0")
+    private boolean debeCambiarPassword;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 

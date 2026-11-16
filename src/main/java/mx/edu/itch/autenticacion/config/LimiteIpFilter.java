@@ -46,6 +46,8 @@ public class LimiteIpFilter extends OncePerRequestFilter {
         this.confiarProxy = confiarProxy;
         this.reglas = List.of(
                 new Regla("login", "/api/v1/auth/login", loginPorMinuto, 60),
+                // Cambiar la contrasena temporal tambien revisa una contrasena: mismo limite que el login
+                new Regla("password-temporal", "/api/v1/auth/password/temporal", loginPorMinuto, 60),
                 new Regla("registro", "/api/v1/auth/registro", registroPorHora, 3600));
     }
 
