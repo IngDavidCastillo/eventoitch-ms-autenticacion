@@ -2,12 +2,16 @@
 	"info": {
 		"name": "EventoITCH - ms-autenticacion",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-		"description": "Pruebas de ms-autenticacion (puerto 8082). Antes: arranca ms-usuarios y ms-autenticacion.\n\nCorre la coleccion completa con Run collection, en orden. Cada corrida registra 2 estudiantes de prueba nuevos (con un sufijo al azar): uno para registro, login, contrasena y logout, y otro que se bloquea a proposito con 5 contrasenas malas (queda bloqueado 15 min, no afecta a nadie mas).\n\nLa contrasena del ADMIN NO va en este archivo (se sube a GitHub): escribela en la pestana Variables de la coleccion, columna Current value, en la variable password."
+		"description": "Pruebas de ms-autenticacion (puerto 8082). Antes: arranca ms-usuarios y ms-autenticacion (la carpeta 6b tambien consulta ms-usuarios).\n\nCorre la coleccion completa con Run collection, en orden. Cada corrida registra 2 estudiantes de prueba nuevos (con un sufijo al azar): uno para registro, login, contrasena y logout, y otro que se bloquea a proposito con 5 contrasenas malas (queda bloqueado 15 min, no afecta a nadie mas).\n\nLa contrasena del ADMIN NO va en este archivo (se sube a GitHub): escribela en la pestana Variables de la coleccion, columna Current value, en la variable password."
 	},
 	"variable": [
 		{
 			"key": "autenticacion",
 			"value": "http://localhost:8082"
+		},
+		{
+			"key": "usuarios",
+			"value": "http://localhost:8081"
 		},
 		{
 			"key": "password",
@@ -31,6 +35,10 @@
 		},
 		{
 			"key": "usuarioId",
+			"value": ""
+		},
+		{
+			"key": "bloqueadoId",
 			"value": ""
 		}
 	],
@@ -954,6 +962,287 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test(\"Responde 403\", () => pm.response.to.have.status(403));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "6b. Restablecer contrasena (ADMIN)",
+			"item": [
+				{
+					"name": "Guardar el usuarioId del estudiante bloqueado",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"auth": {
+							"type": "noauth"
+						},
+						"description": "Sigue bloqueado (429), pero el login no devuelve su id: lo sacamos de ms-usuarios por numero de control en la siguiente.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Sigue bloqueado -> 429\", () => pm.response.to.have.status(429));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Buscar su id en ms-usuarios -> 200",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{usuarios}}/api/v1/usuarios/numero-control/B{{sufijo}}",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Necesita ms-usuarios corriendo (puerto 8081)."
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.collectionVariables.set(\"bloqueadoId\", pm.response.json().id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Un ESTUDIANTE no puede restablecer -> 403",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/usuarios/{{bloqueadoId}}/password",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordNueva\": \"Restablecida{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 403\", () => pm.response.to.have.status(403));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena nueva muy corta -> 400",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/usuarios/{{bloqueadoId}}/password",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordNueva\": \"123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Cuenta que no existe -> 404",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/usuarios/999999999/password",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordNueva\": \"Restablecida{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 404\", () => pm.response.to.have.status(404));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "ADMIN restablece la contrasena del bloqueado -> 204",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/usuarios/{{bloqueadoId}}/password",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordNueva\": \"Restablecida{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 204\", () => pm.response.to.have.status(204));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Ya desbloqueado: entra con la contrasena nueva -> 200",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"Restablecida{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200 (se quito el bloqueo)\", () => pm.response.to.have.status(200));"
 								]
 							}
 						}

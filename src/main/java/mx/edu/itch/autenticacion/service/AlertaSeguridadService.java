@@ -63,6 +63,15 @@ public class AlertaSeguridadService {
                         + LocalDateTime.now().format(FECHA_HORA) + ".\n" + lugar(cliente) + FIRMA);
     }
 
+    /** Alerta 2 (variante): un administrador restablecio la contrasena. */
+    public void passwordRestablecida(Credencial credencial, DatosCliente cliente) {
+        notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contrasena fue restablecida",
+                "Un administrador restablecio la contrasena de tu cuenta " + credencial.getUsername() + " el "
+                        + LocalDateTime.now().format(FECHA_HORA) + ".\n" + lugar(cliente) + "\n\n"
+                        + "Pidele la contrasena nueva al administrador. Por seguridad se cerro la sesion que tenias abierta;"
+                        + " al entrar, cambiala por una que solo tu sepas (Mi perfil > Seguridad)." + FIRMA);
+    }
+
     /**
      * Alertas 4 y 5, al iniciar sesion. Se llama ANTES de guardar el login nuevo (necesita saber como estaba
      * la sesion anterior). Si aplican las dos, se manda un solo correo (el de sesion reemplazada).

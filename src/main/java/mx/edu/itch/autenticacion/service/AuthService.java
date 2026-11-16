@@ -23,6 +23,7 @@ import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
+import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
@@ -319,6 +320,26 @@ public class AuthService {
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencialRepository.save(credencial);
         alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
+    }
+
+    /**
+     * PUT /auth/admin/usuarios/{usuarioId}/password: un ADMINISTRADOR restablece la contrasena de otra cuenta
+     * (la persona la olvido). Ademas: cierra la sesion que tuviera abierta (borra token_activo), le quita el
+     * bloqueo por intentos fallidos y le manda la alerta 2 por correo. 404 si esa cuenta no tiene credencial.
+     */
+    @Transactional
+    public void restablecerPassword(Long usuarioId, RestablecerPasswordRequestDTO dto, UsuarioAutenticado solicitante,
+            DatosCliente cliente) {
+        Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("El usuario " + usuarioId + " no tiene cuenta para iniciar sesion"));
+        credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
+        credencial.setTokenActivo(null);
+        credencial.setIntentosFallidos(0);
+        credencial.setBloqueadaHasta(null);
+        credencialRepository.save(credencial);
+        log.info("El administrador {} restablecio la contrasena de la cuenta {}", solicitante.usuarioId(),
+                credencial.getUsername());
+        alertaSeguridadService.passwordRestablecida(credencial, cliente); // alerta 2
     }
 
     private Credencial obtener(UsuarioAutenticado solicitante) {

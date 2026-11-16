@@ -49,6 +49,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login").permitAll()
                 // Crear cuentas de cualquier rol: solo ADMINISTRADOR
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin/registro").hasRole("ADMINISTRADOR")
+                // Restablecer la contrasena de otra cuenta: solo ADMINISTRADOR
+                .requestMatchers(HttpMethod.PUT, "/api/v1/auth/admin/usuarios/*/password").hasRole("ADMINISTRADOR")
                 // logout, validar y password: cualquier autenticado
                 .anyRequest().authenticated())
             .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class);
