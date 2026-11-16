@@ -45,6 +45,8 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | `JWT_INACTIVIDAD_MINUTOS` | `15` | Minutos sin usar el token para cerrar la sesión (`0` lo desactiva) |
 | `SEGURIDAD_INTENTOS_MAXIMOS` | `5` | Contraseñas incorrectas seguidas antes de bloquear la cuenta (`0` sin bloqueo) |
 | `SEGURIDAD_BLOQUEO_MINUTOS` | `15` | Cuánto dura el bloqueo |
+| `LIMITE_IP_LOGIN_POR_MINUTO` / `LIMITE_IP_REGISTRO_POR_HORA` | `60` / `60` | Máximo de logins por minuto y registros por hora desde la misma IP (429 `DEMASIADAS_PETICIONES`) |
+| `CONFIAR_PROXY` | `false` | `true` solo si hay un Gateway o proxy delante: usa la IP de `X-Forwarded-For` |
 | `ALERTAS_SEGURIDAD` | `true` | Mandar los correos de seguridad a `ms-notificaciones` (`false` los apaga) |
 
 ## Endpoints
@@ -70,6 +72,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 - Si una cuenta `INACTIVA` se vuelve a registrar, se reactiva: mismo `usuarioId` y la misma credencial con la contraseña nueva.
 - **Sesión por actividad:** si el token no se usa en `JWT_INACTIVIDAD_MINUTOS`, `/validar` cierra la sesión y responde 401. Solo vale una sesión a la vez: un login nuevo invalida el token anterior.
 - **Bloqueo por intentos fallidos:** 5 contraseñas incorrectas seguidas bloquean la cuenta 15 minutos. Mientras dure, el login responde **429 CUENTA_BLOQUEADA** ("intenta de nuevo a las HH:mm") aunque la contraseña sea correcta. Un username que no existe responde el mismo 401 de siempre, para no revelar qué cuentas existen.
+- **Límite por IP:** además del bloqueo por cuenta, una misma IP puede hacer como máximo 60 logins por minuto y 60 registros por hora; si se pasa, responde **429 DEMASIADAS_PETICIONES** con el header `Retry-After`. Frena a quien prueba una contraseña en muchas cuentas o crea cuentas en masa.
 - **Historial de accesos:** cada intento de login (bueno o malo) se guarda en la tabla `accesos` con IP y navegador. Nunca se guarda la contraseña escrita.
 
 ### Alertas de seguridad por correo
