@@ -1,0 +1,1031 @@
+{
+	"info": {
+		"name": "EventoITCH - ms-autenticacion",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"description": "Pruebas de ms-autenticacion (puerto 8082). Antes: arranca ms-usuarios y ms-autenticacion.\n\nCorre la coleccion completa con Run collection, en orden. Cada corrida registra 2 estudiantes de prueba nuevos (con un sufijo al azar): uno para registro, login, contrasena y logout, y otro que se bloquea a proposito con 5 contrasenas malas (queda bloqueado 15 min, no afecta a nadie mas).\n\nLa contrasena del ADMIN NO va en este archivo (se sube a GitHub): escribela en la pestana Variables de la coleccion, columna Current value, en la variable password."
+	},
+	"variable": [
+		{
+			"key": "autenticacion",
+			"value": "http://localhost:8082"
+		},
+		{
+			"key": "password",
+			"value": ""
+		},
+		{
+			"key": "token",
+			"value": ""
+		},
+		{
+			"key": "adminId",
+			"value": ""
+		},
+		{
+			"key": "sufijo",
+			"value": ""
+		},
+		{
+			"key": "tokenEstudiante",
+			"value": ""
+		},
+		{
+			"key": "usuarioId",
+			"value": ""
+		}
+	],
+	"item": [
+		{
+			"name": "0. Login ADMIN",
+			"item": [
+				{
+					"name": "Login ADMIN (guarda el token)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "Pide el token a ms-autenticacion y lo guarda. La contrasena va en la variable password (Current value), nunca en este archivo.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"ADMIN\",\n  \"password\": \"{{password}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// Un sufijo al azar para que cada corrida use datos nuevos (email, numero de control y RFC unicos)",
+									"const s = String(Date.now()).slice(-7);",
+									"pm.collectionVariables.set(\"sufijo\", s);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.collectionVariables.set(\"token\", pm.response.json().token);",
+									"pm.collectionVariables.set(\"adminId\", pm.response.json().usuarioId);",
+									"pm.test(\"Trae token\", () => pm.expect(pm.response.json().token).to.be.a(\"string\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "1. Registro publico",
+			"item": [
+				{
+					"name": "Registrar ESTUDIANTE -> 201 (guarda su token)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/registro",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellidos\": \"Postman Auth\",\n  \"numeroControl\": \"A{{sufijo}}\",\n  \"email\": \"auth{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ESTUDIANTE\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 201\", () => pm.response.to.have.status(201));",
+									"const r = pm.response.json();",
+									"pm.collectionVariables.set(\"tokenEstudiante\", r.token);",
+									"pm.collectionVariables.set(\"usuarioId\", r.usuarioId);",
+									"pm.test(\"Rol ESTUDIANTE y Bearer\", () => { pm.expect(r.rol).to.eql(\"ESTUDIANTE\"); pm.expect(r.tipo).to.eql(\"Bearer\"); });",
+									"pm.test(\"Dura 8 horas\", () => pm.expect(r.expiraEnSegundos).to.eql(28800));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Mismo numero de control otra vez -> 409",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/registro",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellidos\": \"Repetida\",\n  \"numeroControl\": \"A{{sufijo}}\",\n  \"email\": \"auth2{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ESTUDIANTE\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 409\", () => pm.response.to.have.status(409));",
+									"pm.test(\"error = CONFLICTO\", () => pm.expect(pm.response.json().error).to.eql(\"CONFLICTO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Registrarse como ADMINISTRADOR -> 403",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/registro",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Quiero\",\n  \"apellidos\": \"Ser Admin\",\n  \"rfc\": \"XAXX010101000\",\n  \"email\": \"admin{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ADMINISTRADOR\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 403\", () => pm.response.to.have.status(403));",
+									"pm.test(\"error = SIN_PERMISO\", () => pm.expect(pm.response.json().error).to.eql(\"SIN_PERMISO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena de 5 caracteres -> 400",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/registro",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Clave\",\n  \"apellidos\": \"Corta\",\n  \"email\": \"corta{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"INVITADO\",\n  \"password\": \"12345\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 400\", () => pm.response.to.have.status(400));",
+									"pm.test(\"error = VALIDACION\", () => pm.expect(pm.response.json().error).to.eql(\"VALIDACION\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "2. Login",
+			"item": [
+				{
+					"name": "Login del estudiante -> 200",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.collectionVariables.set(\"tokenEstudiante\", pm.response.json().token);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena incorrecta -> 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"noesesta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"Mensaje generico\", () => pm.expect(pm.response.json().message).to.eql(\"Usuario o contrasena incorrectos\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Usuario que no existe -> mismo 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"no-existe-{{sufijo}}\",\n  \"password\": \"loquesea123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"Mismo mensaje (no revela si existe)\", () => pm.expect(pm.response.json().message).to.eql(\"Usuario o contrasena incorrectos\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "3. Sesion y accesos",
+			"item": [
+				{
+					"name": "Validar token -> 200",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{autenticacion}}/api/v1/auth/validar",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.test(\"valido = true\", () => pm.expect(pm.response.json().valido).to.eql(true));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Validar sin token -> 401",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{autenticacion}}/api/v1/auth/validar",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Mis accesos -> 200 (incluye el login y el fallo)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{autenticacion}}/api/v1/auth/accesos?limite=10",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"const l = pm.response.json();",
+									"const res = l.map(a => a.resultado);",
+									"pm.test(\"Hay EXITOSO y PASSWORD_INCORRECTA\", () => { pm.expect(res).to.include(\"EXITOSO\"); pm.expect(res).to.include(\"PASSWORD_INCORRECTA\"); });",
+									"pm.test(\"Trae dispositivo legible\", () => pm.expect(l[0].dispositivo).to.be.a(\"string\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "4. Cambiar contrasena",
+			"item": [
+				{
+					"name": "Contrasena actual incorrecta -> 400",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/password",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordActual\": \"noesesta123\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 400\", () => pm.response.to.have.status(400));",
+									"pm.test(\"error = VALIDACION\", () => pm.expect(pm.response.json().error).to.eql(\"VALIDACION\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Cambiar contrasena -> 204",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/password",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"passwordActual\": \"Clave{{sufijo}}\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 204\", () => pm.response.to.have.status(204));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Login con la contrasena nueva -> 200",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"Nueva{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.collectionVariables.set(\"tokenEstudiante\", pm.response.json().token);"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "5. Bloqueo por intentos fallidos (429)",
+			"item": [
+				{
+					"name": "Registrar estudiante para bloquear -> 201",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/registro",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellidos\": \"Bloqueo\",\n  \"numeroControl\": \"B{{sufijo}}\",\n  \"email\": \"bloqueo{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ESTUDIANTE\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 201\", () => pm.response.to.have.status(201));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena mala 1/5 -> 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"incorrecta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"error = NO_AUTENTICADO\", () => pm.expect(pm.response.json().error).to.eql(\"NO_AUTENTICADO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena mala 2/5 -> 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"incorrecta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"error = NO_AUTENTICADO\", () => pm.expect(pm.response.json().error).to.eql(\"NO_AUTENTICADO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena mala 3/5 -> 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"incorrecta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"error = NO_AUTENTICADO\", () => pm.expect(pm.response.json().error).to.eql(\"NO_AUTENTICADO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena mala 4/5 -> 401",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"incorrecta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"error = NO_AUTENTICADO\", () => pm.expect(pm.response.json().error).to.eql(\"NO_AUTENTICADO\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Contrasena mala 5/5 -> 429",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"incorrecta123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 429\", () => pm.response.to.have.status(429));",
+									"pm.test(\"error = CUENTA_BLOQUEADA\", () => pm.expect(pm.response.json().error).to.eql(\"CUENTA_BLOQUEADA\"));",
+									"pm.test(\"Dice hasta que hora\", () => pm.expect(pm.response.json().message).to.include(\"intenta de nuevo a las\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Bloqueada: ni con la contrasena correcta -> 429",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/login",
+						"description": "",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 429\", () => pm.response.to.have.status(429));",
+									"pm.test(\"error = CUENTA_BLOQUEADA\", () => pm.expect(pm.response.json().error).to.eql(\"CUENTA_BLOQUEADA\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "6. Registro por ADMINISTRADOR",
+			"item": [
+				{
+					"name": "ADMIN crea un ORGANIZADOR -> 201",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/registro",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellidos\": \"Organizador\",\n  \"rfc\": \"O{{sufijo}}\",\n  \"email\": \"org{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ORGANIZADOR\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 201\", () => pm.response.to.have.status(201));",
+									"pm.test(\"Rol ORGANIZADOR\", () => pm.expect(pm.response.json().rol).to.eql(\"ORGANIZADOR\"));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Un ESTUDIANTE no puede -> 403",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/admin/registro",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"No\",\n  \"apellidos\": \"Puede\",\n  \"rfc\": \"N{{sufijo}}\",\n  \"email\": \"nopuede{{sufijo}}@ejemplo.test\",\n  \"tipoUsuario\": \"ORGANIZADOR\",\n  \"password\": \"Clave{{sufijo}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 403\", () => pm.response.to.have.status(403));"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "7. Logout",
+			"item": [
+				{
+					"name": "Logout -> 204",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": "{{autenticacion}}/api/v1/auth/logout",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 204\", () => pm.response.to.have.status(204));"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "El mismo token ya no sirve -> 401",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{autenticacion}}/api/v1/auth/validar",
+						"description": "",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenEstudiante}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 401\", () => pm.response.to.have.status(401));",
+									"pm.test(\"Sesion cerrada\", () => pm.expect(pm.response.json().message).to.include(\"cerrada\"));"
+								]
+							}
+						}
+					]
+				}
+			]
+		}
+	]
+}
