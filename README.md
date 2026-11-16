@@ -41,17 +41,22 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | `ADMIN_NOMBRE` / `ADMIN_APELLIDOS` | `Administrador` / `del Sistema` | Nombre del administrador inicial |
 | `EUREKA_ENABLED` | `true` | Registrarse en Eureka (por defecto `false`) |
 | `EUREKA_URL` | `https://eureka-eventoitch.onrender.com/eureka` | URL del servidor Eureka |
+| `JWT_INACTIVIDAD_MINUTOS` | `15` | Minutos sin usar el token para cerrar la sesión (`0` lo desactiva) |
+| `SEGURIDAD_INTENTOS_MAXIMOS` | `5` | Contraseñas incorrectas seguidas antes de bloquear la cuenta (`0` sin bloqueo) |
+| `SEGURIDAD_BLOQUEO_MINUTOS` | `15` | Cuánto dura el bloqueo |
+| `ALERTAS_SEGURIDAD` | `true` | Mandar los correos de seguridad a `ms-notificaciones` (`false` los apaga) |
 
 ## Endpoints
 
 | Método | Ruta | Quién puede | Respuesta |
 | --- | --- | --- | --- |
 | POST | `/api/v1/auth/registro` | Público (solo ESTUDIANTE o INVITADO) | 201 + token |
-| POST | `/api/v1/auth/login` | Público | 200 + token, 401 o 403 si está INACTIVO |
+| POST | `/api/v1/auth/login` | Público | 200 + token; 401; 403 si está INACTIVO; **429** si la cuenta está bloqueada |
 | POST | `/api/v1/auth/logout` | Autenticado | 204 |
-| GET | `/api/v1/auth/validar` | Autenticado | 200 con `usuarioId`, `username` y `rol`, o 401 |
+| GET | `/api/v1/auth/validar` | Autenticado u otros servicios | 200 con `usuarioId`, `username`, `rol`, `ultimaActividad` e `inactivaEn`, o 401 |
 | PUT | `/api/v1/auth/password` | Autenticado (su propia cuenta) | 204, o 400 si la actual no coincide |
 | POST | `/api/v1/auth/admin/registro` | ADMINISTRADOR (cualquier rol) | 201 + token |
+| GET | `/api/v1/auth/accesos?limite=20` | Autenticado (solo los suyos) | 200 + últimos accesos `{fecha, resultado, ip, navegador, dispositivo}` (máx. 50) |
 
 ### Reglas de negocio
 
@@ -61,6 +66,23 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 - `token_activo` guarda el `jti` del último token. El logout lo borra y `/validar` lo revisa.
 - Si falla guardar la credencial después de crear el perfil, el perfil queda `INACTIVO` en `ms-usuarios` (compensación con borrado lógico).
 - Si una cuenta `INACTIVA` se vuelve a registrar, se reactiva: mismo `usuarioId` y la misma credencial con la contraseña nueva.
+- **Sesión por actividad:** si el token no se usa en `JWT_INACTIVIDAD_MINUTOS`, `/validar` cierra la sesión y responde 401. Solo vale una sesión a la vez: un login nuevo invalida el token anterior.
+- **Bloqueo por intentos fallidos:** 5 contraseñas incorrectas seguidas bloquean la cuenta 15 minutos. Mientras dure, el login responde **429 CUENTA_BLOQUEADA** ("intenta de nuevo a las HH:mm") aunque la contraseña sea correcta. Un username que no existe responde el mismo 401 de siempre, para no revelar qué cuentas existen.
+- **Historial de accesos:** cada intento de login (bueno o malo) se guarda en la tabla `accesos` con IP y navegador. Nunca se guarda la contraseña escrita.
+
+### Alertas de seguridad por correo
+
+Se mandan a `ms-notificaciones` (buscado en Eureka) con `POST /api/notificaciones`. Van en segundo plano: si `ms-notificaciones` no responde, el login no falla, solo queda en el log.
+
+| Alerta | Cuándo |
+| --- | --- |
+| Intentos fallidos | Al bloquearse la cuenta por 5 contraseñas incorrectas |
+| Contraseña cambiada | Después de `PUT /password` |
+| Nuevo inicio de sesión | Login desde una IP y navegador que la cuenta nunca había usado (no en el primer login) |
+| Sesión en otro lugar | Login nuevo cuando había otra sesión abierta y en uso desde otro lugar |
+| Nuevo administrador | Se crea una cuenta ADMINISTRADOR; avisa a los demás administradores activos |
+
+Las alertas de cambio de rol o de estado las manda `ms-usuarios`.
 
 ### Primer administrador
 
@@ -97,6 +119,11 @@ Respuesta 201:
   "rol": "ESTUDIANTE"
 }
 ```
+
+## Pruebas
+
+- **Unitarias:** `mvnw test` (login, bloqueo y alertas, con Mockito).
+- **Postman:** `postman/EventoITCH - ms-autenticacion.postman_collection.json`. Impórtala, escribe la contraseña del ADMIN en la variable `password` (columna *Current value*, nunca en el archivo) y corre la colección completa con **Run collection**. Prueba registro, login, validar, accesos, cambio de contraseña, bloqueo (429), registro por administrador y logout. Cada corrida crea cuentas de prueba con un sufijo al azar.
 
 ## URL pública
 
