@@ -76,6 +76,7 @@ public class AuthService {
 
     private final AccesoService accesoService;
     private final AlertaSeguridadService alertaSeguridadService;
+    private final PoliticaPassword politicaPassword;
 
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
     public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
@@ -114,6 +115,8 @@ public class AuthService {
             throw new ValidacionException("Hay datos faltantes o con formato incorrecto",
                     List.of(campo + ": es obligatorio para " + dto.getTipoUsuario()));
         }
+        // La contrasena se revisa antes de crear el perfil, para no dejar perfiles a medias
+        politicaPassword.validar(dto.getPassword(), username);
         // Si la cuenta existe pero su perfil esta INACTIVO, se deja pasar: el registro la reactiva
         Optional<Credencial> anterior = credencialRepository.findByUsernameIgnoreCase(username);
         if (anterior.isPresent() && perfilActivo(anterior.get().getUsuarioId())) {
@@ -317,6 +320,10 @@ public class AuthService {
         if (!passwordEncoder.matches(dto.getPasswordActual(), credencial.getPasswordHash())) {
             throw new ValidacionException("La contrasena actual no coincide");
         }
+        if (passwordEncoder.matches(dto.getPasswordNueva(), credencial.getPasswordHash())) {
+            throw new ValidacionException("La contrasena nueva debe ser distinta a la actual");
+        }
+        politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencialRepository.save(credencial);
         alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
@@ -332,6 +339,7 @@ public class AuthService {
             DatosCliente cliente) {
         Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("El usuario " + usuarioId + " no tiene cuenta para iniciar sesion"));
+        politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencial.setTokenActivo(null);
         credencial.setIntentosFallidos(0);

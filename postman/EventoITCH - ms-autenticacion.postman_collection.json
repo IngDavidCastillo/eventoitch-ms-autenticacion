@@ -499,7 +499,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"noesesta123\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"noesesta123\",\n  \"passwordNueva\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -544,7 +544,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"Clave{{sufijo}}\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"Clave{{sufijo}}\",\n  \"passwordNueva\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -581,7 +581,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"

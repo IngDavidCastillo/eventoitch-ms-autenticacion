@@ -63,7 +63,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 ### Reglas de negocio
 
 - El `username` no se escribe: es el número de control (ESTUDIANTE), el RFC (DOCENTE, ORGANIZADOR, ADMINISTRADOR) o el email (INVITADO). En el login no importan mayúsculas o minúsculas.
-- Contraseña de 8 a 72 caracteres, guardada con BCrypt. Nunca se devuelve.
+- Contraseña de 8 a 72 caracteres, guardada con BCrypt. Nunca se devuelve. Toda contraseña nueva debe tener **al menos una letra y un número**, no ser de las más usadas (`12345678`, `password123`…), no contener el username y no ser un carácter repetido; al cambiarla debe ser distinta a la actual (400 si no cumple).
 - En el login se consulta `ms-usuarios`: si el usuario está INACTIVO responde 403, y si un administrador le cambió el tipo de usuario, el rol se actualiza.
 - `token_activo` guarda el `jti` del último token. El logout lo borra y `/validar` lo revisa.
 - Si falla guardar la credencial después de crear el perfil, el perfil queda `INACTIVO` en `ms-usuarios` (compensación con borrado lógico).

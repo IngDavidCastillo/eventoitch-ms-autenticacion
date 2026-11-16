@@ -61,6 +61,8 @@ class AuthServiceLoginTest {
     AccesoService accesoService;
     @Mock
     AlertaSeguridadService alertaSeguridadService;
+    @Mock
+    PoliticaPassword politicaPassword;
 
     @InjectMocks
     AuthService authService;
