@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import mx.edu.itch.autenticacion.dto.NotificacionRequestDTO;
+import mx.edu.itch.autenticacion.service.CorreoHtml;
 
 /**
  * Manda las alertas de seguridad por correo a ms-notificaciones (companera), contrato seccion 8.
@@ -54,7 +55,9 @@ public class NotificacionClient {
         if (!activas || usuarioId == null) {
             return;
         }
-        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, mensaje));
+        // Las alertas se escriben como texto normal; ms-notificaciones las manda como HTML
+        String html = CorreoHtml.desdeTexto(mensaje);
+        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, html));
     }
 
     /**
