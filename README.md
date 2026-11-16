@@ -1,4 +1,6 @@
 | POST | `/api/v1/auth/password/temporal` | Público | 200 + AuthResponseDTO. Cuerpo `{ "username", "passwordActual", "passwordNueva" }`: cambia la contraseña temporal por una propia y entra |
+| POST | `/api/v1/auth/admin/usuarios/{usuarioId}/password/enlace` | ADMINISTRADOR | 202: le manda a esa cuenta un enlace por correo para poner su contraseña; 503 si ms-notificaciones no respondió (entonces usar el PUT de arriba) |
+| POST | `/api/v1/auth/password/restablecer` | Público (con el token del enlace) | 204, o 400 si el enlace no sirve, ya venció o la contraseña no cumple las reglas |
 # ms-autenticacion
 
 Microservicio de **EventoITCH** que guarda las credenciales (username y contraseña cifrada con BCrypt), emite el JWT al iniciar sesión y lo valida. El perfil de cada persona vive en `ms-usuarios`; aquí solo se guarda su `usuarioId`.
@@ -48,6 +50,8 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | `JWT_INACTIVIDAD_MINUTOS` | `15` | Minutos sin usar el token para cerrar la sesión (`0` lo desactiva) |
 | `SEGURIDAD_INTENTOS_MAXIMOS` | `5` | Contraseñas incorrectas seguidas antes de bloquear la cuenta (`0` sin bloqueo) |
 | `SEGURIDAD_BLOQUEO_MINUTOS` | `15` | Cuánto dura el bloqueo |
+| `FRONT_URL` | `http://localhost:5173` | URL pública del front, para los enlaces de los correos de cuenta |
+| `SEGURIDAD_ENLACE_MINUTOS` | `15` | Cuánto dura el enlace para restablecer la contraseña |
 | `LIMITE_IP_LOGIN_POR_MINUTO` / `LIMITE_IP_REGISTRO_POR_HORA` | `60` / `60` | Máximo de logins por minuto y registros por hora desde la misma IP (429 `DEMASIADAS_PETICIONES`) |
 | `CONFIAR_PROXY` | `false` | `true` solo si hay un Gateway o proxy delante: usa la IP de `X-Forwarded-For` |
 | `ALERTAS_SEGURIDAD` | `true` | Mandar los correos de seguridad a `ms-notificaciones` (`false` los apaga) |
@@ -81,6 +85,12 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 ### Contraseña temporal
 
 Cuando un ADMINISTRADOR restablece la contraseña de otra cuenta, queda marcada como temporal (columna `debe_cambiar_password` de `credenciales`). Al iniciar sesión con ella, `POST /login` responde **202** `{ "requiereCambioPassword": true, "message": "..." }` sin token. La persona manda `POST /password/temporal` con su usuario, la temporal y la nueva (debe cumplir las reglas y ser distinta a la temporal); si todo está bien, recibe el token como en un login normal. Una temporal equivocada cuenta como intento fallido (mismo bloqueo que el login) y la ruta tiene el mismo límite por IP que el login. Cambiar la contraseña en Mi perfil también quita la marca.
+
+### Correos de la cuenta
+
+- **Cuenta creada por un administrador** (`POST /admin/registro`): si no se manda `password`, el sistema genera una temporal (12 caracteres) y le manda por correo su usuario y esa contraseña. La respuesta trae `credencialesEnviadas`; si es `false` (ms-notificaciones no respondió) trae también `passwordTemporal` para que el administrador se la dé en persona. Toda contraseña que pone un administrador queda como temporal y esta respuesta no trae token (no se abre sesión para la cuenta nueva).
+- **Restablecer con enlace** (`POST /admin/usuarios/{id}/password/enlace`): manda `FRONT_URL/restablecer?token=...` (vence en `SEGURIDAD_ENLACE_MINUTOS` = 15 min, un solo uso; solo se guarda la huella SHA-256 del token en `restablecer_hash`). Con `POST /password/restablecer { token, passwordNueva }` la persona pone la suya: cierra la sesión abierta, quita el bloqueo y manda la alerta 2. La contraseña actual sigue sirviendo hasta que se use el enlace.
+- Estos dos correos se mandan aunque `ALERTAS_SEGURIDAD=false` y se espera la respuesta de ms-notificaciones (tiempos límite 3 s/5 s).
 
 ### Alertas de seguridad por correo
 

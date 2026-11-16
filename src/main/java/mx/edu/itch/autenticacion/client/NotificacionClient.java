@@ -57,12 +57,21 @@ public class NotificacionClient {
         CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, mensaje));
     }
 
-    private void enviarAhora(Long usuarioId, String titulo, String mensaje) {
+    /**
+     * Para los correos de la cuenta (usuario y contrasena temporal, enlace para restablecer): se manda en este
+     * mismo hilo y se espera la respuesta, porque el administrador necesita saber si llego.
+     * No depende de ALERTAS_SEGURIDAD (no son alertas). Devuelve true si ms-notificaciones respondio 2xx.
+     */
+    public boolean enviarYEsperar(Long usuarioId, String titulo, String mensaje) {
+        return usuarioId != null && enviarAhora(usuarioId, titulo, mensaje);
+    }
+
+    private boolean enviarAhora(Long usuarioId, String titulo, String mensaje) {
         Optional<ServiceInstance> destino = instancia();
         if (destino.isEmpty()) {
-            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} no esta registrado en Eureka", titulo, usuarioId,
+            log.warn("Correo \"{}\" NO enviado (usuario {}): {} no esta registrado en Eureka", titulo, usuarioId,
                     SERVICIO);
-            return;
+            return false;
         }
         URI url = destino.get().getUri().resolve("/api/notificaciones");
         try {
@@ -72,10 +81,12 @@ public class NotificacionClient {
                     .body(new NotificacionRequestDTO(usuarioId, titulo, mensaje, "EMAIL"))
                     .retrieve()
                     .toBodilessEntity();
-            log.info("Alerta \"{}\" enviada a {} para el usuario {}", titulo, SERVICIO, usuarioId);
+            log.info("Correo \"{}\" enviado a {} para el usuario {}", titulo, SERVICIO, usuarioId);
+            return true;
         } catch (Exception e) {
-            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
+            log.warn("Correo \"{}\" NO enviado (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
                     e.getMessage());
+            return false;
         }
     }
 

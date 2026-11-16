@@ -23,6 +23,22 @@ public class AuthResponseDTO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String avisoCorreo;
 
+    /**
+     * Solo cuando un ADMINISTRADOR crea una cuenta sin escribir contrasena: true si el correo con el usuario y la
+     * contrasena temporal llego a ms-notificaciones.
+     */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean credencialesEnviadas;
+
+    /**
+     * Solo si credencialesEnviadas es false: la contrasena temporal generada, para que el administrador se la de
+     * en persona. Nunca aparece en otra respuesta ni se guarda en claro.
+     */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String passwordTemporal;
+
     public AuthResponseDTO(String token, String tipo, long expiraEnSegundos, Long usuarioId, Rol rol) {
         this.token = token;
         this.tipo = tipo;
