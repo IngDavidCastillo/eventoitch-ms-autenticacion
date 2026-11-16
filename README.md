@@ -56,6 +56,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | GET | `/api/v1/auth/validar` | Autenticado u otros servicios | 200 con `usuarioId`, `username`, `rol`, `ultimaActividad` e `inactivaEn`, o 401 |
 | PUT | `/api/v1/auth/password` | Autenticado (su propia cuenta) | 204, o 400 si la actual no coincide |
 | POST | `/api/v1/auth/admin/registro` | ADMINISTRADOR (cualquier rol) | 201 + token |
+| PUT | `/api/v1/auth/admin/usuarios/{usuarioId}/password` | ADMINISTRADOR | 204, o 404 si esa cuenta no existe. Cuerpo `{ "passwordNueva": "..." }`. Cierra la sesión de esa cuenta, le quita el bloqueo y le manda un correo |
 | GET | `/api/v1/auth/accesos?limite=20` | Autenticado (solo los suyos) | 200 + últimos accesos `{fecha, resultado, ip, navegador, dispositivo}` (máx. 50) |
 
 ### Reglas de negocio
@@ -77,7 +78,7 @@ Se mandan a `ms-notificaciones` (buscado en Eureka) con `POST /api/notificacione
 | Alerta | Cuándo |
 | --- | --- |
 | Intentos fallidos | Al bloquearse la cuenta por 5 contraseñas incorrectas |
-| Contraseña cambiada | Después de `PUT /password` |
+| Contraseña cambiada | Después de `PUT /password`, o cuando un administrador la restablece |
 | Nuevo inicio de sesión | Login desde una IP y navegador que la cuenta nunca había usado (no en el primer login) |
 | Sesión en otro lugar | Login nuevo cuando había otra sesión abierta y en uso desde otro lugar |
 | Nuevo administrador | Se crea una cuenta ADMINISTRADOR; avisa a los demás administradores activos |

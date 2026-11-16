@@ -26,6 +26,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.JwtService;
+import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
+import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
+import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
@@ -130,6 +133,36 @@ class AuthServiceLoginTest {
                 .isInstanceOf(CuentaBloqueadaException.class);
         verify(passwordEncoder, never()).matches(anyString(), anyString());
         verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.CUENTA_BLOQUEADA, cliente);
+    }
+
+    @Test
+    void adminRestableceContrasenaCierraSesionQuitaBloqueoYAvisa() {
+        credencial.setTokenActivo("jti-viejo");
+        credencial.setIntentosFallidos(3);
+        credencial.setBloqueadaHasta(LocalDateTime.now().plusMinutes(10));
+        when(credencialRepository.findByUsuarioId(15L)).thenReturn(Optional.of(credencial));
+        when(passwordEncoder.encode("NuevaClave2026")).thenReturn("hash-nuevo");
+        RestablecerPasswordRequestDTO dto = new RestablecerPasswordRequestDTO();
+        dto.setPasswordNueva("NuevaClave2026");
+
+        authService.restablecerPassword(15L, dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null), cliente);
+
+        assertThat(credencial.getPasswordHash()).isEqualTo("hash-nuevo");
+        assertThat(credencial.getTokenActivo()).isNull(); // se cierra la sesion abierta
+        assertThat(credencial.getIntentosFallidos()).isZero();
+        assertThat(credencial.getBloqueadaHasta()).isNull();
+        verify(alertaSeguridadService).passwordRestablecida(credencial, cliente);
+    }
+
+    @Test
+    void restablecerUnaCuentaQueNoExisteEs404() {
+        when(credencialRepository.findByUsuarioId(999L)).thenReturn(Optional.empty());
+        RestablecerPasswordRequestDTO dto = new RestablecerPasswordRequestDTO();
+        dto.setPasswordNueva("NuevaClave2026");
+
+        assertThatThrownBy(() -> authService.restablecerPassword(999L, dto,
+                new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null), cliente))
+                .isInstanceOf(RecursoNoEncontradoException.class);
     }
 
     @Test
