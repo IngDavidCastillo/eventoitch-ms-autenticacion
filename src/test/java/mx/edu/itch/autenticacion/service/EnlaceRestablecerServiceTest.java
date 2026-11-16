@@ -66,7 +66,8 @@ class EnlaceRestablecerServiceTest {
         service.enviar(15L, admin);
         ArgumentCaptor<String> mensaje = ArgumentCaptor.forClass(String.class);
         verify(notificacionClient).enviarYEsperar(eq(15L), anyString(), mensaje.capture());
-        Matcher m = Pattern.compile("http://localhost:5173/restablecer\\?token=([A-Za-z0-9_-]+)").matcher(mensaje.getValue());
+        // El enlace va clicable (HTML) porque ms-notificaciones manda el mensaje como HTML
+        Matcher m = Pattern.compile("<a href=\"http://localhost:5173/restablecer\\?token=([A-Za-z0-9_-]+)\">").matcher(mensaje.getValue());
         assertThat(m.find()).isTrue();
         return m.group(1);
     }

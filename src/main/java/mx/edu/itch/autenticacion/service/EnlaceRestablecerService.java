@@ -82,10 +82,15 @@ public class EnlaceRestablecerService {
         String enlace = frontUrl + "/restablecer?token=" + token;
         boolean enviado = notificacionClient.enviarYEsperar(credencial.getUsuarioId(),
                 "Restablece tu contrasena de EventoITCH",
-                "Un administrador pidio restablecer la contrasena de tu cuenta " + credencial.getUsername() + ".\n\n"
-                        + "Abre este enlace para poner una nueva (vence en " + minutos
-                        + " minutos y solo sirve una vez):\n" + enlace
-                        + "\n\nMientras no lo uses, tu contrasena actual sigue igual.\n\nEquipo EventoITCH");
+                // HTML: ms-notificaciones manda el mensaje como HTML, asi el enlace sale clicable
+                "<p>Un administrador pidi&oacute; restablecer la contrase&ntilde;a de tu cuenta <b>"
+                        + CorreoHtml.escapar(credencial.getUsername()) + "</b>.</p>"
+                        + "<p>" + CorreoHtml.enlace(enlace, "Pon tu contrase&ntilde;a nueva aqu&iacute;")
+                        + " (vence en " + minutos + " minutos y solo sirve una vez).</p>"
+                        + "<p>Si el bot&oacute;n no abre, copia esta direcci&oacute;n en tu navegador:<br>"
+                        + CorreoHtml.escapar(enlace) + "</p>"
+                        + "<p>Mientras no lo uses, tu contrase&ntilde;a actual sigue igual.</p>"
+                        + "<p>Equipo EventoITCH</p>");
         if (!enviado) {
             credencial.setRestablecerHash(null);
             credencial.setRestablecerExpira(null);

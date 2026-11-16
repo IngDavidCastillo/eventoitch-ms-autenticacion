@@ -265,7 +265,8 @@ class AuthServiceLoginTest {
 
         org.mockito.ArgumentCaptor<String> mensaje = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(notificacionClient).enviarYEsperar(eq(20L), anyString(), mensaje.capture());
-        assertThat(mensaje.getValue()).contains("Usuario: LULU800101AB1", "Contrasena temporal: Kx7mQ2pR9taB");
+        assertThat(mensaje.getValue()).contains("Usuario: <b>LULU800101AB1</b>", "Contrase&ntilde;a temporal: <b>Kx7mQ2pR9taB</b>",
+                "<a href=\"http://localhost:5173/login\">");
         assertThat(r.getCredencialesEnviadas()).isTrue();
         assertThat(r.getPasswordTemporal()).isNull(); // ya le llego por correo, no se le muestra al admin
         assertThat(r.getToken()).isNull(); // no se abre sesion para la cuenta nueva
@@ -273,6 +274,20 @@ class AuthServiceLoginTest {
         verify(credencialRepository).saveAndFlush(guardada.capture());
         assertThat(guardada.getValue().isDebeCambiarPassword()).isTrue();
         assertThat(guardada.getValue().getTokenActivo()).isNull();
+    }
+
+    @Test
+    void elNombreSeEscapaParaQueNoMetanHtmlEnElCorreo() {
+        var dto = prepararRegistroPorAdmin(null);
+        dto.setNombre("<a href='http://malo.test'>Luis</a>");
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(true);
+
+        authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<String> mensaje = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificacionClient).enviarYEsperar(eq(20L), anyString(), mensaje.capture());
+        assertThat(mensaje.getValue()).doesNotContain("malo.test'>").contains("&lt;a href=&#39;http://malo.test&#39;&gt;");
     }
 
     @Test

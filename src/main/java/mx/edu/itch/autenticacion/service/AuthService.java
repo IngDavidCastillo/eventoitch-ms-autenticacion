@@ -124,11 +124,15 @@ public class AuthService {
         }
         if (generada) {
             boolean enviado = notificacionClient.enviarYEsperar(respuesta.getUsuarioId(), "Tu cuenta de EventoITCH",
-                    "Hola " + dto.getNombre() + ", un administrador te creo una cuenta en EventoITCH.\n\n"
-                            + "Usuario: " + username + "\nContrasena temporal: " + dto.getPassword() + "\n\n"
-                            + "Entra en " + frontUrl.replaceAll("/+$", "") + "/login . La primera vez te pedira "
-                            + "cambiar la contrasena por una tuya; la temporal deja de servir en ese momento.\n\n"
-                            + "Equipo EventoITCH");
+                    // HTML: ms-notificaciones manda el mensaje como HTML (los datos de la persona van escapados)
+                    "<p>Hola " + CorreoHtml.escapar(dto.getNombre())
+                            + ", un administrador te cre&oacute; una cuenta en EventoITCH.</p>"
+                            + "<p>Usuario: <b>" + CorreoHtml.escapar(username) + "</b><br>"
+                            + "Contrase&ntilde;a temporal: <b>" + CorreoHtml.escapar(dto.getPassword()) + "</b></p>"
+                            + "<p>" + CorreoHtml.enlace(frontUrl.replaceAll("/+$", "") + "/login", "Entra aqu&iacute;")
+                            + ". La primera vez te pedir&aacute; cambiar la contrase&ntilde;a por una tuya; "
+                            + "la temporal deja de servir en ese momento.</p>"
+                            + "<p>Equipo EventoITCH</p>");
             respuesta.setCredencialesEnviadas(enviado);
             if (!enviado) {
                 // Sin correo: se la damos al administrador (solo en esta respuesta, nunca se guarda en claro)
