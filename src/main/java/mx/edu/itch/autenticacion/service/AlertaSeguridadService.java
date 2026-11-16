@@ -34,7 +34,7 @@ public class AlertaSeguridadService {
     private static final DateTimeFormatter FECHA_HORA =
             DateTimeFormatter.ofPattern("dd/MM/yyyy 'a las' HH:mm", Locale.of("es", "MX"));
     private static final DateTimeFormatter HORA = DateTimeFormatter.ofPattern("HH:mm");
-    private static final String FIRMA = "\n\nSi no fuiste tu, cambia tu contrasena o avisa al administrador.\n\nEquipo EventoITCH";
+    private static final String FIRMA = "\n\nSi no fuiste tú, cambia tu contraseña o avisa al administrador.\n\nEquipo EventoITCH";
 
     private static final Logger log = LoggerFactory.getLogger(AlertaSeguridadService.class);
 
@@ -49,27 +49,27 @@ public class AlertaSeguridadService {
     /** Alerta 1: la cuenta se acaba de bloquear por intentos fallidos. */
     public void cuentaBloqueada(Credencial credencial, int intentos, DatosCliente cliente, LocalDateTime ahora) {
         notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: intentos fallidos en tu cuenta",
-                "Alguien intento entrar a tu cuenta " + credencial.getUsername() + " " + intentos
-                        + " veces seguidas con una contrasena incorrecta.\n\n"
-                        + "Ultimo intento: " + ahora.format(FECHA_HORA) + "\n" + lugar(cliente) + "\n\n"
-                        + "Por seguridad, tu cuenta quedo bloqueada hasta las "
+                "Alguien intentó entrar a tu cuenta " + credencial.getUsername() + " " + intentos
+                        + " veces seguidas con una contraseña incorrecta.\n\n"
+                        + "Último intento: " + ahora.format(FECHA_HORA) + "\n" + lugar(cliente) + "\n\n"
+                        + "Por seguridad, tu cuenta quedó bloqueada hasta las "
                         + credencial.getBloqueadaHasta().format(HORA) + "." + FIRMA);
     }
 
     /** Alerta 2: se cambio la contrasena. */
     public void passwordCambiada(Credencial credencial, DatosCliente cliente) {
-        notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contrasena cambio",
-                "La contrasena de tu cuenta " + credencial.getUsername() + " se cambio el "
+        notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contraseña cambió",
+                "La contraseña de tu cuenta " + credencial.getUsername() + " se cambió el "
                         + LocalDateTime.now().format(FECHA_HORA) + ".\n" + lugar(cliente) + FIRMA);
     }
 
     /** Alerta 2 (variante): un administrador restablecio la contrasena. */
     public void passwordRestablecida(Credencial credencial, DatosCliente cliente) {
-        notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contrasena fue restablecida",
-                "Un administrador restablecio la contrasena de tu cuenta " + credencial.getUsername() + " el "
+        notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contraseña fue restablecida",
+                "Un administrador restableció la contraseña de tu cuenta " + credencial.getUsername() + " el "
                         + LocalDateTime.now().format(FECHA_HORA) + ".\n" + lugar(cliente) + "\n\n"
-                        + "Pidele la contrasena nueva al administrador. Por seguridad se cerro la sesion que tenias abierta;"
-                        + " al entrar, cambiala por una que solo tu sepas (Mi perfil > Seguridad)." + FIRMA);
+                        + "Pídele la contraseña temporal al administrador. Por seguridad se cerró la sesión que tenías abierta;"
+                        + " al entrar, el sistema te pedirá poner una que solo tú sepas." + FIRMA);
     }
 
     /**
@@ -90,11 +90,11 @@ public class AlertaSeguridadService {
         boolean sesionAbierta = credencial.getTokenActivo() != null && ultimoUso != null
                 && ultimoUso.plusSeconds(expiracionSegundos).isAfter(ahora);
         if (sesionAbierta && !mismoLugar(anterior.get(), cliente)) {
-            notificacionClient.enviar(usuarioId, "Alerta de seguridad: se inicio sesion con tu cuenta en otro lugar",
-                    "Se inicio sesion con tu cuenta " + credencial.getUsername() + " el " + ahora.format(FECHA_HORA)
+            notificacionClient.enviar(usuarioId, "Alerta de seguridad: se inició sesión con tu cuenta en otro lugar",
+                    "Se inició sesión con tu cuenta " + credencial.getUsername() + " el " + ahora.format(FECHA_HORA)
                             + ".\n" + lugar(cliente) + "\n\n"
-                            + "Por eso se cerro la sesion que tenias abierta (" + describir(anterior.get().getNavegador())
-                            + ", IP " + texto(anterior.get().getIp()) + "). Solo se permite una sesion a la vez." + FIRMA);
+                            + "Por eso se cerró la sesión que tenías abierta (" + describir(anterior.get().getNavegador())
+                            + ", IP " + texto(anterior.get().getIp()) + "). Solo se permite una sesión a la vez." + FIRMA);
             return;
         }
 
@@ -102,19 +102,19 @@ public class AlertaSeguridadService {
         boolean conocido = accesoRepository.existsByUsuarioIdAndResultadoAndIpAndNavegador(usuarioId,
                 ResultadoAcceso.EXITOSO, cliente.ip(), cliente.navegador());
         if (!conocido) {
-            notificacionClient.enviar(usuarioId, "Alerta de seguridad: nuevo inicio de sesion",
-                    "Se inicio sesion con tu cuenta " + credencial.getUsername()
-                            + " desde un dispositivo o lugar que no habias usado.\n\n"
+            notificacionClient.enviar(usuarioId, "Alerta de seguridad: nuevo inicio de sesión",
+                    "Se inició sesión con tu cuenta " + credencial.getUsername()
+                            + " desde un dispositivo o lugar que no habías usado.\n\n"
                             + "Fecha: " + ahora.format(FECHA_HORA) + "\n" + lugar(cliente) + FIRMA);
         }
     }
 
     /** Alerta 6: se creo una cuenta ADMINISTRADOR; se avisa a los demas administradores. */
     public void nuevoAdministrador(Long nuevoUsuarioId, String nuevoUsername, Long creadoPor) {
-        String mensaje = "Se creo una nueva cuenta de ADMINISTRADOR en EventoITCH: " + nuevoUsername + " (usuario "
+        String mensaje = "Se creó una nueva cuenta de ADMINISTRADOR en EventoITCH: " + nuevoUsername + " (usuario "
                 + nuevoUsuarioId + "), el " + LocalDateTime.now().format(FECHA_HORA) + ".\n"
-                + (creadoPor != null ? "La creo el usuario " + creadoPor + ".\n" : "")
-                + "\nSi nadie del equipo la autorizo, revisala en la seccion Usuarios.\n\nEquipo EventoITCH";
+                + (creadoPor != null ? "La creó el usuario " + creadoPor + ".\n" : "")
+                + "\nSi nadie del equipo la autorizó, revísala en la sección Usuarios.\n\nEquipo EventoITCH";
         // Los administradores ACTIVOS se le piden a ms-usuarios (llave interna). Si no responde, no se avisa.
         List<UsuarioRemotoResponseDTO> admins;
         try {
