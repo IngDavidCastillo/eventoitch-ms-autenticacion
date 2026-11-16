@@ -1,6 +1,7 @@
 package mx.edu.itch.autenticacion.controller;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,12 +23,15 @@ import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AccesoResponseDTO;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
+import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
+import mx.edu.itch.autenticacion.dto.RestablecerConEnlaceRequestDTO;
 import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.service.AccesoService;
 import mx.edu.itch.autenticacion.service.AuthService;
+import mx.edu.itch.autenticacion.service.EnlaceRestablecerService;
 
 /**
  * Endpoints de /api/v1/auth (contrato, seccion 8).
@@ -40,6 +44,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final AccesoService accesoService;
+    private final EnlaceRestablecerService enlaceRestablecerService;
 
     /** Publico: solo ESTUDIANTE o INVITADO. */
     @PostMapping("/registro")
@@ -58,9 +63,21 @@ public class AuthController {
 
     /** Publico. */
     @PostMapping("/login")
-    public AuthResponseDTO login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
+    public ResponseEntity<Object> login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
         // IP y navegador para la tabla accesos y las alertas de seguridad
-        return authService.login(dto, DatosCliente.de(request));
+        AuthService.ResultadoLogin resultado = authService.login(dto, DatosCliente.de(request));
+        if (resultado.pendiente() != null) {
+            // 202: la contrasena es temporal, hay que cambiarla con POST /password/temporal
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(resultado.pendiente());
+        }
+        return ResponseEntity.ok(resultado.sesion());
+    }
+
+    /** Publico: cambiar la contrasena temporal (la puso un ADMINISTRADOR) por una propia. Responde el token. */
+    @PostMapping("/password/temporal")
+    public AuthResponseDTO cambiarPasswordTemporal(@Valid @RequestBody PasswordTemporalRequestDTO dto,
+            HttpServletRequest request) {
+        return authService.cambiarPasswordTemporal(dto, DatosCliente.de(request));
     }
 
     @PostMapping("/logout")
@@ -88,6 +105,27 @@ public class AuthController {
             @Valid @RequestBody RestablecerPasswordRequestDTO dto,
             @AuthenticationPrincipal UsuarioAutenticado solicitante, HttpServletRequest request) {
         authService.restablecerPassword(usuarioId, dto, solicitante, DatosCliente.de(request));
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * ADMINISTRADOR: en lugar de escribir una contrasena, le manda a esa cuenta un enlace por correo para que ponga
+     * la suya. 202 si el correo salio; 503 si ms-notificaciones no respondio (usar PUT .../password).
+     */
+    @PostMapping("/admin/usuarios/{usuarioId}/password/enlace")
+    public ResponseEntity<Map<String, String>> enviarEnlace(@PathVariable Long usuarioId,
+            @AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        enlaceRestablecerService.enviar(usuarioId, solicitante);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("message",
+                "Le enviamos un enlace por correo para que ponga su contrasena (vence en "
+                        + enlaceRestablecerService.getMinutos() + " minutos)"));
+    }
+
+    /** Publico: con el token del enlace del correo, pone la contrasena nueva. 204, o 400 si el enlace no sirve. */
+    @PostMapping("/password/restablecer")
+    public ResponseEntity<Void> restablecerConEnlace(@Valid @RequestBody RestablecerConEnlaceRequestDTO dto,
+            HttpServletRequest request) {
+        enlaceRestablecerService.restablecer(dto, DatosCliente.de(request));
         return ResponseEntity.noContent().build();
     }
 

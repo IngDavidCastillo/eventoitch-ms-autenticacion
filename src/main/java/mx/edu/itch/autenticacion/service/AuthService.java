@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
+import mx.edu.itch.autenticacion.client.NotificacionClient;
 import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.JwtService;
@@ -22,6 +23,8 @@ import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
+import mx.edu.itch.autenticacion.dto.PasswordTemporalPendienteDTO;
+import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
@@ -76,6 +79,13 @@ public class AuthService {
 
     private final AccesoService accesoService;
     private final AlertaSeguridadService alertaSeguridadService;
+    private final PoliticaPassword politicaPassword;
+    private final GeneradorPassword generadorPassword;
+    private final NotificacionClient notificacionClient;
+
+    /** URL publica del front, para el enlace del correo de cuenta nueva (FRONT_URL). */
+    @Value("${front.url:http://localhost:5173}")
+    private String frontUrl;
 
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
     public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
@@ -83,26 +93,60 @@ public class AuthService {
             throw new SinPermisoException(
                     "El registro publico solo permite cuentas ESTUDIANTE o INVITADO; las demas las crea un administrador");
         }
-        AuthResponseDTO respuesta = registrar(dto);
+        if (dto.getPassword() == null || dto.getPassword().isBlank()) {
+            throw new ValidacionException("Hay datos faltantes o con formato incorrecto",
+                    List.of("password: es obligatoria"));
+        }
+        AuthResponseDTO respuesta = registrar(dto, false);
         // El registro deja la sesion abierta: cuenta como su primer acceso (asi ese navegador ya es "conocido")
         accesoService.registrar(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto), ResultadoAcceso.EXITOSO,
                 cliente);
         return respuesta;
     }
 
-    /** POST /auth/admin/registro: un ADMINISTRADOR crea cuentas de cualquier rol. */
+    /**
+     * POST /auth/admin/registro: un ADMINISTRADOR crea cuentas de cualquier rol. La contrasena siempre queda como
+     * temporal (la persona pone la suya en su primer login) y no se abre sesion (la respuesta no trae token).
+     * Si el administrador no escribe contrasena, el sistema genera una y la manda por correo con el usuario;
+     * si el correo no sale, la respuesta trae passwordTemporal para que el administrador se la de en persona.
+     */
     public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto, UsuarioAutenticado solicitante) {
-        AuthResponseDTO respuesta = registrar(dto);
+        boolean generada = dto.getPassword() == null || dto.getPassword().isBlank();
+        if (generada) {
+            dto.setPassword(generadorPassword.generar());
+        }
+        AuthResponseDTO respuesta = registrar(dto, true);
+        String username = registroMapper.calcularUsername(dto);
         if (dto.getTipoUsuario() == Rol.ADMINISTRADOR) {
             // Alerta 6: avisar a los demas administradores
-            alertaSeguridadService.nuevoAdministrador(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto),
+            alertaSeguridadService.nuevoAdministrador(respuesta.getUsuarioId(), username,
                     solicitante != null ? solicitante.usuarioId() : null);
+        }
+        if (generada) {
+            boolean enviado = notificacionClient.enviarYEsperar(respuesta.getUsuarioId(), "Tu cuenta de EventoITCH",
+                    // HTML: ms-notificaciones manda el mensaje como HTML (los datos de la persona van escapados)
+                    "<p>Hola " + CorreoHtml.escapar(dto.getNombre())
+                            + ", un administrador te cre&oacute; una cuenta en EventoITCH.</p>"
+                            + "<p>Usuario: <b>" + CorreoHtml.escapar(username) + "</b><br>"
+                            + "Contrase&ntilde;a temporal: <b>" + CorreoHtml.escapar(dto.getPassword()) + "</b></p>"
+                            + "<p>" + CorreoHtml.enlace(frontUrl.replaceAll("/+$", "") + "/login", "Entra aqu&iacute;")
+                            + ". La primera vez te pedir&aacute; cambiar la contrase&ntilde;a por una tuya; "
+                            + "la temporal deja de servir en ese momento.</p>"
+                            + "<p>Equipo EventoITCH</p>");
+            respuesta.setCredencialesEnviadas(enviado);
+            if (!enviado) {
+                // Sin correo: se la damos al administrador (solo en esta respuesta, nunca se guarda en claro)
+                respuesta.setPasswordTemporal(dto.getPassword());
+            }
         }
         return respuesta;
     }
 
-    /** Flujo de registro paso a paso (contrato, seccion 8). */
-    private AuthResponseDTO registrar(RegistroRequestDTO dto) {
+    /**
+     * Flujo de registro paso a paso (contrato, seccion 8). porAdministrador: la contrasena queda como temporal
+     * y no se abre sesion para la cuenta nueva (sin token).
+     */
+    private AuthResponseDTO registrar(RegistroRequestDTO dto, boolean porAdministrador) {
         // 1. Calcular el username y revisar que no exista
         String username = registroMapper.calcularUsername(dto);
         if (username == null) {
@@ -114,6 +158,8 @@ public class AuthService {
             throw new ValidacionException("Hay datos faltantes o con formato incorrecto",
                     List.of(campo + ": es obligatorio para " + dto.getTipoUsuario()));
         }
+        // La contrasena se revisa antes de crear el perfil, para no dejar perfiles a medias
+        politicaPassword.validar(dto.getPassword(), username);
         // Si la cuenta existe pero su perfil esta INACTIVO, se deja pasar: el registro la reactiva
         Optional<Credencial> anterior = credencialRepository.findByUsernameIgnoreCase(username);
         if (anterior.isPresent() && perfilActivo(anterior.get().getUsuarioId())) {
@@ -135,7 +181,8 @@ public class AuthService {
         credencial.setRol(dto.getTipoUsuario());
         credencial.setUltimoAcceso(LocalDateTime.now());
         credencial.setUltimaActividad(credencial.getUltimoAcceso());
-        credencial.setTokenActivo(jti);
+        credencial.setTokenActivo(porAdministrador ? null : jti);
+        credencial.setDebeCambiarPassword(porAdministrador);
         try {
             credencial = credencialRepository.saveAndFlush(credencial);
         } catch (RuntimeException e) {
@@ -145,7 +192,9 @@ public class AuthService {
         }
 
         // 5. Generar el JWT (y pasar el aviso del correo de bienvenida que mando ms-usuarios)
-        AuthResponseDTO respuesta = respuesta(credencial, jti);
+        AuthResponseDTO respuesta = porAdministrador
+                ? new AuthResponseDTO(null, null, 0, credencial.getUsuarioId(), credencial.getRol())
+                : respuesta(credencial, jti);
         respuesta.setAvisoCorreo(perfil.getAvisoCorreo());
         return respuesta;
     }
@@ -175,8 +224,53 @@ public class AuthService {
      * seguridad.bloqueo-minutos (429). Mientras este bloqueada no se revisa la contrasena,
      * asi nadie puede seguir adivinando.
      */
-    public AuthResponseDTO login(LoginRequestDTO dto, DatosCliente cliente) {
+    public ResultadoLogin login(LoginRequestDTO dto, DatosCliente cliente) {
         String username = dto.getUsername().trim();
+        Credencial credencial = comprobarCredenciales(username, dto.getPassword(), cliente);
+
+        // Contrasena temporal (la puso un ADMINISTRADOR): no hay token hasta que ponga una suya (202)
+        if (credencial.isDebeCambiarPassword()) {
+            credencial.setIntentosFallidos(0);
+            credencialRepository.save(credencial);
+            log.info("Login de {} con contrasena temporal: se pide cambiarla", credencial.getUsername());
+            return new ResultadoLogin(null, new PasswordTemporalPendienteDTO(true,
+                    "Tu contrasena es temporal: un administrador la restablecio. Pon una nueva para entrar."));
+        }
+        return new ResultadoLogin(abrirSesion(credencial, username, cliente), null);
+    }
+
+    /** Resultado de POST /auth/login: el token (200) o que falta cambiar la contrasena temporal (202). */
+    public record ResultadoLogin(AuthResponseDTO sesion, PasswordTemporalPendienteDTO pendiente) {
+    }
+
+    /**
+     * POST /auth/password/temporal (publico): quien entro con una contrasena temporal pone la suya.
+     * Se vuelve a revisar la temporal (con el mismo conteo de intentos y bloqueo del login), la nueva debe
+     * cumplir PoliticaPassword y ser distinta, y al final se abre la sesion como en un login normal.
+     */
+    public AuthResponseDTO cambiarPasswordTemporal(PasswordTemporalRequestDTO dto, DatosCliente cliente) {
+        String username = dto.getUsername().trim();
+        Credencial credencial = comprobarCredenciales(username, dto.getPasswordActual(), cliente);
+        if (!credencial.isDebeCambiarPassword()) {
+            throw new ValidacionException("Esta cuenta no tiene una contrasena temporal; cambiala en Mi perfil");
+        }
+        if (passwordEncoder.matches(dto.getPasswordNueva(), credencial.getPasswordHash())) {
+            throw new ValidacionException("La contrasena nueva debe ser distinta a la temporal");
+        }
+        politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
+        credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
+        credencial.setDebeCambiarPassword(false);
+        credencialRepository.save(credencial);
+        log.info("{} cambio su contrasena temporal", credencial.getUsername());
+        alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
+        return abrirSesion(credencial, username, cliente);
+    }
+
+    /**
+     * Pasos 1 a 3 del login: que exista, que no este bloqueada, que la contrasena coincida (si no, suma un intento)
+     * y que el perfil este ACTIVO. Devuelve la credencial con el rol al dia.
+     */
+    private Credencial comprobarCredenciales(String username, String password, DatosCliente cliente) {
         Optional<Credencial> encontrada = credencialRepository.findByUsernameIgnoreCase(username);
         if (encontrada.isEmpty()) {
             // Mismo 401 que una contrasena mala: no se revela si el username existe
@@ -193,7 +287,7 @@ public class AuthService {
         }
 
         // 2. Contrasena incorrecta: suma un intento y, si llega al maximo, bloquea
-        if (!passwordEncoder.matches(dto.getPassword(), credencial.getPasswordHash())) {
+        if (!passwordEncoder.matches(password, credencial.getPasswordHash())) {
             boolean seBloqueo = sumarIntentoFallido(credencial, ahora, cliente);
             accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.PASSWORD_INCORRECTA, cliente);
             if (seBloqueo) {
@@ -218,9 +312,14 @@ public class AuthService {
         if (perfil.getTipoUsuario() != null) {
             credencial.setRol(Rol.valueOf(perfil.getTipoUsuario()));
         }
+        return credencial;
+    }
 
-        // 4. Login correcto. Antes de reemplazar la sesion se revisan las alertas 4 y 5
-        //    (necesitan saber como estaba la sesion anterior y si este lugar ya era conocido)
+    /** Paso 4: login correcto. Token nuevo, contador de fallos en 0 e historial. */
+    private AuthResponseDTO abrirSesion(Credencial credencial, String username, DatosCliente cliente) {
+        LocalDateTime ahora = LocalDateTime.now();
+        // Antes de reemplazar la sesion se revisan las alertas 4 y 5
+        // (necesitan saber como estaba la sesion anterior y si este lugar ya era conocido)
         alertaSeguridadService.alIniciarSesion(credencial, cliente, ahora);
 
         // Se borra el conteo de fallos y el bloqueo vencido
@@ -317,7 +416,12 @@ public class AuthService {
         if (!passwordEncoder.matches(dto.getPasswordActual(), credencial.getPasswordHash())) {
             throw new ValidacionException("La contrasena actual no coincide");
         }
+        if (passwordEncoder.matches(dto.getPasswordNueva(), credencial.getPasswordHash())) {
+            throw new ValidacionException("La contrasena nueva debe ser distinta a la actual");
+        }
+        politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
+        credencial.setDebeCambiarPassword(false);
         credencialRepository.save(credencial);
         alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
     }
@@ -332,10 +436,12 @@ public class AuthService {
             DatosCliente cliente) {
         Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("El usuario " + usuarioId + " no tiene cuenta para iniciar sesion"));
+        politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencial.setTokenActivo(null);
         credencial.setIntentosFallidos(0);
         credencial.setBloqueadaHasta(null);
+        credencial.setDebeCambiarPassword(true); // temporal: la persona la cambia en su siguiente login
         credencialRepository.save(credencial);
         log.info("El administrador {} restablecio la contrasena de la cuenta {}", solicitante.usuarioId(),
                 credencial.getUsername());

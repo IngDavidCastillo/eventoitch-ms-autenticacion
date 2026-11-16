@@ -499,7 +499,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"noesesta123\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"noesesta123\",\n  \"passwordNueva\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -544,7 +544,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"Clave{{sufijo}}\",\n  \"passwordNueva\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"Clave{{sufijo}}\",\n  \"passwordNueva\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -581,7 +581,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"Nueva{{sufijo}}\"\n}",
+							"raw": "{\n  \"username\": \"A{{sufijo}}\",\n  \"password\": \"NuevoPass{{sufijo}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1213,7 +1213,7 @@
 					]
 				},
 				{
-					"name": "Ya desbloqueado: entra con la contrasena nueva -> 200",
+					"name": "Ya desbloqueado: con la temporal pide cambiarla -> 202",
 					"request": {
 						"method": "POST",
 						"header": [
@@ -1242,7 +1242,49 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test(\"Responde 200 (se quito el bloqueo)\", () => pm.response.to.have.status(200));"
+									"pm.test(\"Responde 202 (la contrasena que puso el ADMIN es temporal)\", () => pm.response.to.have.status(202));",
+									"pm.test(\"No trae token y pide cambiarla\", () => {",
+									"    const r = pm.response.json();",
+									"    pm.expect(r.requiereCambioPassword).to.eql(true);",
+									"    pm.expect(r.token).to.be.undefined;",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Pone su propia contrasena -> 200 con token",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{autenticacion}}/api/v1/auth/password/temporal",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"B{{sufijo}}\",\n  \"passwordActual\": \"Restablecida{{sufijo}}\",\n  \"passwordNueva\": \"Propia{{sufijo}}x\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+									"pm.test(\"Trae token\", () => pm.expect(pm.response.json().token).to.be.a(\"string\"));"
 								]
 							}
 						}

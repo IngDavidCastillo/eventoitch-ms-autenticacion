@@ -31,6 +31,8 @@ import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
+import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
+import mx.edu.itch.autenticacion.exception.ValidacionException;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
 import mx.edu.itch.autenticacion.entity.ResultadoAcceso;
@@ -61,6 +63,12 @@ class AuthServiceLoginTest {
     AccesoService accesoService;
     @Mock
     AlertaSeguridadService alertaSeguridadService;
+    @Mock
+    PoliticaPassword politicaPassword;
+    @Mock
+    GeneradorPassword generadorPassword;
+    @Mock
+    mx.edu.itch.autenticacion.client.NotificacionClient notificacionClient;
 
     @InjectMocks
     AuthService authService;
@@ -72,6 +80,7 @@ class AuthServiceLoginTest {
     void preparar() {
         ReflectionTestUtils.setField(authService, "intentosMaximos", 5);
         ReflectionTestUtils.setField(authService, "bloqueoMinutos", 15L);
+        ReflectionTestUtils.setField(authService, "frontUrl", "http://localhost:5173");
         credencial = new Credencial();
         credencial.setUsuarioId(15L);
         credencial.setUsername("20520123");
@@ -151,7 +160,170 @@ class AuthServiceLoginTest {
         assertThat(credencial.getTokenActivo()).isNull(); // se cierra la sesion abierta
         assertThat(credencial.getIntentosFallidos()).isZero();
         assertThat(credencial.getBloqueadaHasta()).isNull();
+        assertThat(credencial.isDebeCambiarPassword()).isTrue(); // queda como temporal
         verify(alertaSeguridadService).passwordRestablecida(credencial, cliente);
+    }
+
+    private void prepararPerfilActivo() {
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setEstado("ACTIVO");
+        perfil.setTipoUsuario("ESTUDIANTE");
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.of(credencial));
+        when(usuariosClient.buscarPorId(15L)).thenReturn(perfil);
+    }
+
+    private PasswordTemporalRequestDTO cambio(String actual, String nueva) {
+        PasswordTemporalRequestDTO dto = new PasswordTemporalRequestDTO();
+        dto.setUsername("20520123");
+        dto.setPasswordActual(actual);
+        dto.setPasswordNueva(nueva);
+        return dto;
+    }
+
+    @Test
+    void conContrasenaTemporalNoHayTokenHastaCambiarla() {
+        credencial.setDebeCambiarPassword(true);
+        credencial.setIntentosFallidos(2);
+        prepararPerfilActivo();
+        when(passwordEncoder.matches("Temporal2026", "hash")).thenReturn(true);
+
+        AuthService.ResultadoLogin r = authService.login(login("Temporal2026"), cliente);
+
+        assertThat(r.sesion()).isNull();
+        assertThat(r.pendiente().requiereCambioPassword()).isTrue();
+        assertThat(credencial.getIntentosFallidos()).isZero();
+        verify(jwtService, never()).generar(anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void alCambiarLaTemporalDejaDeSerTemporalYEntra() {
+        credencial.setDebeCambiarPassword(true);
+        prepararPerfilActivo();
+        when(passwordEncoder.matches("Temporal2026", "hash")).thenReturn(true);
+        when(passwordEncoder.matches("MiPropia2026", "hash")).thenReturn(false);
+        when(passwordEncoder.encode("MiPropia2026")).thenReturn("hash-propio");
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        AuthResponseDTO respuesta = authService.cambiarPasswordTemporal(cambio("Temporal2026", "MiPropia2026"), cliente);
+
+        assertThat(respuesta.getToken()).isEqualTo("token");
+        assertThat(credencial.isDebeCambiarPassword()).isFalse();
+        assertThat(credencial.getPasswordHash()).isEqualTo("hash-propio");
+        verify(politicaPassword).validar("MiPropia2026", "20520123");
+        verify(alertaSeguridadService).passwordCambiada(credencial, cliente);
+    }
+
+    @Test
+    void laNuevaNoPuedeSerIgualALaTemporal() {
+        credencial.setDebeCambiarPassword(true);
+        prepararPerfilActivo();
+        when(passwordEncoder.matches("Temporal2026", "hash")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.cambiarPasswordTemporal(cambio("Temporal2026", "Temporal2026"), cliente))
+                .isInstanceOf(ValidacionException.class)
+                .hasMessage("La contrasena nueva debe ser distinta a la temporal");
+        assertThat(credencial.isDebeCambiarPassword()).isTrue();
+    }
+
+    @Test
+    void conLaTemporalEquivocadaCuentaComoIntentoFallido() {
+        credencial.setDebeCambiarPassword(true);
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.of(credencial));
+        when(passwordEncoder.matches("mala", "hash")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.cambiarPasswordTemporal(cambio("mala", "MiPropia2026"), cliente))
+                .isInstanceOf(NoAutenticadoException.class);
+        assertThat(credencial.getIntentosFallidos()).isEqualTo(1);
+        verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    /** Un ADMINISTRADOR crea una cuenta DOCENTE nueva (sin contrasena = la genera el sistema). */
+    private mx.edu.itch.autenticacion.dto.RegistroRequestDTO prepararRegistroPorAdmin(String password) {
+        mx.edu.itch.autenticacion.dto.RegistroRequestDTO dto = new mx.edu.itch.autenticacion.dto.RegistroRequestDTO();
+        dto.setNombre("Luis");
+        dto.setTipoUsuario(Rol.DOCENTE);
+        dto.setPassword(password);
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(20L);
+        when(registroMapper.calcularUsername(dto)).thenReturn("LULU800101AB1");
+        when(credencialRepository.findByUsernameIgnoreCase("LULU800101AB1")).thenReturn(Optional.empty());
+        when(usuariosClient.crear(any())).thenReturn(perfil);
+        when(credencialRepository.findByUsuarioId(20L)).thenReturn(Optional.empty());
+        when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(passwordEncoder.encode(anyString())).thenReturn("hash-temporal");
+        return dto;
+    }
+
+    @Test
+    void cuentaCreadaPorAdminRecibeUsuarioYTemporalPorCorreoYNoAbreSesion() {
+        var dto = prepararRegistroPorAdmin(null);
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(true);
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<String> mensaje = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificacionClient).enviarYEsperar(eq(20L), anyString(), mensaje.capture());
+        assertThat(mensaje.getValue()).contains("Usuario: <b>LULU800101AB1</b>", "Contrase&ntilde;a temporal: <b>Kx7mQ2pR9taB</b>",
+                "<a href=\"http://localhost:5173/login\">");
+        assertThat(r.getCredencialesEnviadas()).isTrue();
+        assertThat(r.getPasswordTemporal()).isNull(); // ya le llego por correo, no se le muestra al admin
+        assertThat(r.getToken()).isNull(); // no se abre sesion para la cuenta nueva
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().isDebeCambiarPassword()).isTrue();
+        assertThat(guardada.getValue().getTokenActivo()).isNull();
+    }
+
+    @Test
+    void elNombreSeEscapaParaQueNoMetanHtmlEnElCorreo() {
+        var dto = prepararRegistroPorAdmin(null);
+        dto.setNombre("<a href='http://malo.test'>Luis</a>");
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(true);
+
+        authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<String> mensaje = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificacionClient).enviarYEsperar(eq(20L), anyString(), mensaje.capture());
+        assertThat(mensaje.getValue()).doesNotContain("malo.test'>").contains("&lt;a href=&#39;http://malo.test&#39;&gt;");
+    }
+
+    @Test
+    void siElCorreoNoSaleElAdminRecibeLaTemporalParaDarlaEnPersona() {
+        var dto = prepararRegistroPorAdmin(null);
+        when(generadorPassword.generar()).thenReturn("Kx7mQ2pR9taB");
+        when(notificacionClient.enviarYEsperar(eq(20L), anyString(), anyString())).thenReturn(false);
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        assertThat(r.getCredencialesEnviadas()).isFalse();
+        assertThat(r.getPasswordTemporal()).isEqualTo("Kx7mQ2pR9taB");
+    }
+
+    @Test
+    void siElAdminEscribeLaContrasenaNoSeMandaCorreoPeroQuedaTemporal() {
+        var dto = prepararRegistroPorAdmin("Docente2026x");
+
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        verify(notificacionClient, never()).enviarYEsperar(any(), anyString(), anyString());
+        verify(generadorPassword, never()).generar();
+        assertThat(r.getCredencialesEnviadas()).isNull();
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().isDebeCambiarPassword()).isTrue();
+    }
+
+    @Test
+    void sinContrasenaTemporalNoSePuedeUsarEsteCamino() {
+        prepararPerfilActivo();
+        when(passwordEncoder.matches("buena", "hash")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.cambiarPasswordTemporal(cambio("buena", "MiPropia2026"), cliente))
+                .isInstanceOf(ValidacionException.class);
+        verify(passwordEncoder, never()).encode(anyString());
     }
 
     @Test
@@ -178,7 +350,7 @@ class AuthServiceLoginTest {
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
         when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
 
-        AuthResponseDTO respuesta = authService.login(login("buena"), cliente);
+        AuthResponseDTO respuesta = authService.login(login("buena"), cliente).sesion();
 
         assertThat(respuesta.getToken()).isEqualTo("token");
         assertThat(credencial.getIntentosFallidos()).isZero();

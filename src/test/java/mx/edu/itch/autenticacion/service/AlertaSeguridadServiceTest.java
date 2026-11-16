@@ -96,7 +96,7 @@ class AlertaSeguridadServiceTest {
 
         alertas.alIniciarSesion(credencial, new DatosCliente("10.0.0.9", FIREFOX_ANDROID), ahora);
 
-        verify(notificacionClient).enviar(eq(15L), eq("Alerta de seguridad: nuevo inicio de sesion"), anyString());
+        verify(notificacionClient).enviar(eq(15L), eq("Alerta de seguridad: nuevo inicio de sesión"), anyString());
     }
 
     @Test
@@ -110,7 +110,7 @@ class AlertaSeguridadServiceTest {
 
         verify(notificacionClient, times(1)).enviar(anyLong(), anyString(), anyString());
         verify(notificacionClient).enviar(eq(15L),
-                eq("Alerta de seguridad: se inicio sesion con tu cuenta en otro lugar"), anyString());
+                eq("Alerta de seguridad: se inició sesión con tu cuenta en otro lugar"), anyString());
     }
 
     @Test

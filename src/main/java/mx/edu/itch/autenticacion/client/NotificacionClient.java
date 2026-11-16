@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import mx.edu.itch.autenticacion.dto.NotificacionRequestDTO;
+import mx.edu.itch.autenticacion.service.CorreoHtml;
 
 /**
  * Manda las alertas de seguridad por correo a ms-notificaciones (companera), contrato seccion 8.
@@ -54,15 +55,26 @@ public class NotificacionClient {
         if (!activas || usuarioId == null) {
             return;
         }
-        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, mensaje));
+        // Las alertas se escriben como texto normal; ms-notificaciones las manda como HTML
+        String html = CorreoHtml.desdeTexto(mensaje);
+        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, html));
     }
 
-    private void enviarAhora(Long usuarioId, String titulo, String mensaje) {
+    /**
+     * Para los correos de la cuenta (usuario y contrasena temporal, enlace para restablecer): se manda en este
+     * mismo hilo y se espera la respuesta, porque el administrador necesita saber si llego.
+     * No depende de ALERTAS_SEGURIDAD (no son alertas). Devuelve true si ms-notificaciones respondio 2xx.
+     */
+    public boolean enviarYEsperar(Long usuarioId, String titulo, String mensaje) {
+        return usuarioId != null && enviarAhora(usuarioId, titulo, mensaje);
+    }
+
+    private boolean enviarAhora(Long usuarioId, String titulo, String mensaje) {
         Optional<ServiceInstance> destino = instancia();
         if (destino.isEmpty()) {
-            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} no esta registrado en Eureka", titulo, usuarioId,
+            log.warn("Correo \"{}\" NO enviado (usuario {}): {} no esta registrado en Eureka", titulo, usuarioId,
                     SERVICIO);
-            return;
+            return false;
         }
         URI url = destino.get().getUri().resolve("/api/notificaciones");
         try {
@@ -72,10 +84,12 @@ public class NotificacionClient {
                     .body(new NotificacionRequestDTO(usuarioId, titulo, mensaje, "EMAIL"))
                     .retrieve()
                     .toBodilessEntity();
-            log.info("Alerta \"{}\" enviada a {} para el usuario {}", titulo, SERVICIO, usuarioId);
+            log.info("Correo \"{}\" enviado a {} para el usuario {}", titulo, SERVICIO, usuarioId);
+            return true;
         } catch (Exception e) {
-            log.warn("Alerta \"{}\" NO enviada (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
+            log.warn("Correo \"{}\" NO enviado (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
                     e.getMessage());
+            return false;
         }
     }
 
