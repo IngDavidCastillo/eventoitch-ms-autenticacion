@@ -48,7 +48,7 @@ public class SecurityConfig {
                 // Swagger (documentacion de la API): publico; se apaga con SWAGGER_HABILITADO=false
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login", "/api/v1/auth/password/temporal").permitAll()
                 // Crear cuentas de cualquier rol: solo ADMINISTRADOR
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin/registro").hasRole("ADMINISTRADOR")
                 // Restablecer la contrasena de otra cuenta: solo ADMINISTRADOR

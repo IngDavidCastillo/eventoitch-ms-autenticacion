@@ -1,3 +1,4 @@
+| POST | `/api/v1/auth/password/temporal` | Público | 200 + AuthResponseDTO. Cuerpo `{ "username", "passwordActual", "passwordNueva" }`: cambia la contraseña temporal por una propia y entra |
 # ms-autenticacion
 
 Microservicio de **EventoITCH** que guarda las credenciales (username y contraseña cifrada con BCrypt), emite el JWT al iniciar sesión y lo valida. El perfil de cada persona vive en `ms-usuarios`; aquí solo se guarda su `usuarioId`.
@@ -74,6 +75,10 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 - **Bloqueo por intentos fallidos:** 5 contraseñas incorrectas seguidas bloquean la cuenta 15 minutos. Mientras dure, el login responde **429 CUENTA_BLOQUEADA** ("intenta de nuevo a las HH:mm") aunque la contraseña sea correcta. Un username que no existe responde el mismo 401 de siempre, para no revelar qué cuentas existen.
 - **Límite por IP:** además del bloqueo por cuenta, una misma IP puede hacer como máximo 60 logins por minuto y 60 registros por hora; si se pasa, responde **429 DEMASIADAS_PETICIONES** con el header `Retry-After`. Frena a quien prueba una contraseña en muchas cuentas o crea cuentas en masa.
 - **Historial de accesos:** cada intento de login (bueno o malo) se guarda en la tabla `accesos` con IP y navegador. Nunca se guarda la contraseña escrita.
+
+### Contraseña temporal
+
+Cuando un ADMINISTRADOR restablece la contraseña de otra cuenta, queda marcada como temporal (columna `debe_cambiar_password` de `credenciales`). Al iniciar sesión con ella, `POST /login` responde **202** `{ "requiereCambioPassword": true, "message": "..." }` sin token. La persona manda `POST /password/temporal` con su usuario, la temporal y la nueva (debe cumplir las reglas y ser distinta a la temporal); si todo está bien, recibe el token como en un login normal. Una temporal equivocada cuenta como intento fallido (mismo bloqueo que el login) y la ruta tiene el mismo límite por IP que el login. Cambiar la contraseña en Mi perfil también quita la marca.
 
 ### Alertas de seguridad por correo
 
