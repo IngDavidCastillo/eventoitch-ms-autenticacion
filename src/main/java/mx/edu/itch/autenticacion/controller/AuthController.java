@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,6 +24,7 @@ import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
+import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.service.AccesoService;
 import mx.edu.itch.autenticacion.service.AuthService;
@@ -77,6 +79,15 @@ public class AuthController {
     public ResponseEntity<Void> cambiarPassword(@AuthenticationPrincipal UsuarioAutenticado solicitante,
             @Valid @RequestBody PasswordRequestDTO dto, HttpServletRequest request) {
         authService.cambiarPassword(solicitante, dto, DatosCliente.de(request));
+        return ResponseEntity.noContent().build();
+    }
+
+    /** ADMINISTRADOR: restablece la contrasena de otra cuenta (cierra su sesion y le quita el bloqueo). */
+    @PutMapping("/admin/usuarios/{usuarioId}/password")
+    public ResponseEntity<Void> restablecerPassword(@PathVariable Long usuarioId,
+            @Valid @RequestBody RestablecerPasswordRequestDTO dto,
+            @AuthenticationPrincipal UsuarioAutenticado solicitante, HttpServletRequest request) {
+        authService.restablecerPassword(usuarioId, dto, solicitante, DatosCliente.de(request));
         return ResponseEntity.noContent().build();
     }
 

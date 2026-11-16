@@ -41,6 +41,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | `ADMIN_NOMBRE` / `ADMIN_APELLIDOS` | `Administrador` / `del Sistema` | Nombre del administrador inicial |
 | `EUREKA_ENABLED` | `true` | Registrarse en Eureka (por defecto `false`) |
 | `EUREKA_URL` | `https://eureka-eventoitch.onrender.com/eureka` | URL del servidor Eureka |
+| `EUREKA_PREFER_IP` | `true` | Registrarse en Eureka con la IP (se elige sola la de Wi-Fi o Ethernet; se ignoran VirtualBox, Hyper-V, WSL, Bluetooth). En la nube `false` |
 | `JWT_INACTIVIDAD_MINUTOS` | `15` | Minutos sin usar el token para cerrar la sesión (`0` lo desactiva) |
 | `SEGURIDAD_INTENTOS_MAXIMOS` | `5` | Contraseñas incorrectas seguidas antes de bloquear la cuenta (`0` sin bloqueo) |
 | `SEGURIDAD_BLOQUEO_MINUTOS` | `15` | Cuánto dura el bloqueo |
@@ -56,6 +57,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | GET | `/api/v1/auth/validar` | Autenticado u otros servicios | 200 con `usuarioId`, `username`, `rol`, `ultimaActividad` e `inactivaEn`, o 401 |
 | PUT | `/api/v1/auth/password` | Autenticado (su propia cuenta) | 204, o 400 si la actual no coincide |
 | POST | `/api/v1/auth/admin/registro` | ADMINISTRADOR (cualquier rol) | 201 + token |
+| PUT | `/api/v1/auth/admin/usuarios/{usuarioId}/password` | ADMINISTRADOR | 204, o 404 si esa cuenta no existe. Cuerpo `{ "passwordNueva": "..." }`. Cierra la sesión de esa cuenta, le quita el bloqueo y le manda un correo |
 | GET | `/api/v1/auth/accesos?limite=20` | Autenticado (solo los suyos) | 200 + últimos accesos `{fecha, resultado, ip, navegador, dispositivo}` (máx. 50) |
 
 ### Reglas de negocio
@@ -77,7 +79,7 @@ Se mandan a `ms-notificaciones` (buscado en Eureka) con `POST /api/notificacione
 | Alerta | Cuándo |
 | --- | --- |
 | Intentos fallidos | Al bloquearse la cuenta por 5 contraseñas incorrectas |
-| Contraseña cambiada | Después de `PUT /password` |
+| Contraseña cambiada | Después de `PUT /password`, o cuando un administrador la restablece |
 | Nuevo inicio de sesión | Login desde una IP y navegador que la cuenta nunca había usado (no en el primer login) |
 | Sesión en otro lugar | Login nuevo cuando había otra sesión abierta y en uso desde otro lugar |
 | Nuevo administrador | Se crea una cuenta ADMINISTRADOR; avisa a los demás administradores activos |
@@ -119,6 +121,10 @@ Respuesta 201:
   "rol": "ESTUDIANTE"
 }
 ```
+
+## Documentación (Swagger)
+
+Con el servicio corriendo, abre **http://localhost:8082/swagger-ui.html**: ahí están todas las rutas, los DTOs y los códigos de respuesta. Para probar una ruta protegida, da clic en **Authorize** y pega el token de `POST /api/v1/auth/login` (sin la palabra `Bearer`). El JSON de la API está en `/v3/api-docs`. `SWAGGER_HABILITADO=false` lo apaga.
 
 ## Pruebas
 
