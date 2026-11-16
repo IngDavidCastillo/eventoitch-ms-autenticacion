@@ -41,6 +41,7 @@ Microservicio de **EventoITCH** que guarda las credenciales (username y contrase
 | `ADMIN_NOMBRE` / `ADMIN_APELLIDOS` | `Administrador` / `del Sistema` | Nombre del administrador inicial |
 | `EUREKA_ENABLED` | `true` | Registrarse en Eureka (por defecto `false`) |
 | `EUREKA_URL` | `https://eureka-eventoitch.onrender.com/eureka` | URL del servidor Eureka |
+| `EUREKA_PREFER_IP` | `true` | Registrarse en Eureka con la IP (se elige sola la de Wi-Fi o Ethernet; se ignoran VirtualBox, Hyper-V, WSL, Bluetooth). En la nube `false` |
 | `JWT_INACTIVIDAD_MINUTOS` | `15` | Minutos sin usar el token para cerrar la sesión (`0` lo desactiva) |
 | `SEGURIDAD_INTENTOS_MAXIMOS` | `5` | Contraseñas incorrectas seguidas antes de bloquear la cuenta (`0` sin bloqueo) |
 | `SEGURIDAD_BLOQUEO_MINUTOS` | `15` | Cuánto dura el bloqueo |
