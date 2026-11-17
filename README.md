@@ -151,6 +151,32 @@ Con el servicio corriendo, abre **http://localhost:8082/swagger-ui.html**: ahí 
 - **Unitarias:** `mvnw test` (login, bloqueo y alertas, con Mockito).
 - **Postman:** `postman/EventoITCH - ms-autenticacion.postman_collection.json`. Impórtala, escribe la contraseña del ADMIN en la variable `password` (columna *Current value*, nunca en el archivo) y corre la colección completa con **Run collection**. Prueba registro, login, validar, accesos, cambio de contraseña, bloqueo (429), registro por administrador y logout. Cada corrida crea cuentas de prueba con un sufijo al azar.
 
+## Despliegue en la nube
+
+Contrato: JAR nativo en **Clever Cloud** (o Koyeb) con **MySQL de Clever Cloud**.
+
+**Clever Cloud:** Create › Application › Java + Maven › repositorio `eventoitch-ms-autenticacion`. Variables del proveedor: `CC_JAVA_VERSION=21`, `MAVEN_DEPLOY_GOAL=package -DskipTests`, `CC_RUN_COMMAND=java -jar target/ms-autenticacion-0.0.1-SNAPSHOT.jar`. Agregar el add-on MySQL y armar `DB_URL` con sus datos.
+
+**Koyeb (alternativa):** Create Service › GitHub › buildpack. Variable `MAVEN_CUSTOM_OPTS=-DskipTests`; comando de inicio `java -jar target/ms-autenticacion-0.0.1-SNAPSHOT.jar`; health check `/actuator/health`.
+
+Variables propias:
+- `INTERNAL_API_KEY` (la misma que ms-usuarios) y `USUARIOS_URL=https://` + la dirección de ms-usuarios.
+- `ADMIN_PASSWORD` (más `ADMIN_RFC`, `ADMIN_EMAIL`, `ADMIN_NOMBRE`, `ADMIN_APELLIDOS`): con ellas se crea el primer administrador. La contraseña debe cumplir las reglas de contraseña (letras y números, sin la palabra admin ni el usuario).
+- `FRONT_URL=https://` + el front en Vercel (para los enlaces de los correos).
+- `CONFIAR_PROXY=true`: en la nube todas las peticiones llegan por el proxy del proveedor; sin esto el límite por IP contaría a todos como una sola IP.
+Variables comunes (además de las de la tabla de arriba):
+
+| Variable | Valor en la nube |
+| --- | --- |
+| `DB_URL` | `jdbc:mysql://HOST:PUERTO/BASE?sslMode=REQUIRED&serverTimezone=America/Mexico_City` (los datos los da el proveedor de la base) |
+| `JWT_SECRET` | La misma llave de todo el equipo (nunca en el código) |
+| `EUREKA_ENABLED` / `EUREKA_URL` | `true` / `https://EUREKA-DEL-EQUIPO/eureka` |
+| `EUREKA_PREFER_IP` / `EUREKA_HTTP` / `EUREKA_HTTPS` | `false` / `false` / `true` (se registra con su nombre público y https:443) |
+| `EUREKA_HOSTNAME` | El nombre público del servicio, sin `https://` (ej. `ms-autenticacion.cleverapps.io`) |
+| `CORS_ORIGENES` | La URL del front en Vercel (ej. `https://eventoitch.vercel.app`) |
+
+`PORT` lo pone el proveedor solo. Las pruebas no se corren al construir en la nube (`-DskipTests`): necesitan la base y ya corren en GitHub Actions.
+
 ## URL pública
 
 Pendiente.
