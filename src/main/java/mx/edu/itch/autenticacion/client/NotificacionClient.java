@@ -39,11 +39,13 @@ public class NotificacionClient {
     private final ObjectProvider<DiscoveryClient> discovery;
     private final RestClient restClient;
     private final boolean activas;
+    private final UsuariosClient usuariosClient;
 
     public NotificacionClient(ObjectProvider<DiscoveryClient> discovery,
-            @Value("${alertas.seguridad:true}") boolean activas) {
+            @Value("${alertas.seguridad:true}") boolean activas, UsuariosClient usuariosClient) {
         this.discovery = discovery;
         this.activas = activas;
+        this.usuariosClient = usuariosClient;
         SimpleClientHttpRequestFactory fabrica = new SimpleClientHttpRequestFactory();
         fabrica.setConnectTimeout(Duration.ofSeconds(3));
         fabrica.setReadTimeout(Duration.ofSeconds(5));
@@ -81,7 +83,7 @@ public class NotificacionClient {
             restClient.post()
                     .uri(url)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(new NotificacionRequestDTO(usuarioId, titulo, mensaje, "EMAIL"))
+                    .body(new NotificacionRequestDTO(usuarioId, titulo, mensaje, "EMAIL", emailDe(usuarioId)))
                     .retrieve()
                     .toBodilessEntity();
             log.info("Correo \"{}\" enviado a {} para el usuario {}", titulo, SERVICIO, usuarioId);
@@ -90,6 +92,20 @@ public class NotificacionClient {
             log.warn("Correo \"{}\" NO enviado (usuario {}): {} respondio con error: {}", titulo, usuarioId, SERVICIO,
                     e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * El email del usuario, pedido a ms-usuarios con la llave interna. Se manda en emailDestino porque
+     * ms-notificaciones no puede pedirlo ella misma: GET /api/v1/usuarios/{id} exige token y en estos correos
+     * (cuenta nueva, restablecer, alertas) no hay sesion de la persona. Si falla, va null y queda en el log.
+     */
+    private String emailDe(Long usuarioId) {
+        try {
+            return usuariosClient.buscarPorId(usuarioId).getEmail();
+        } catch (RuntimeException e) {
+            log.warn("No se pudo obtener el email del usuario {} para el correo: {}", usuarioId, e.getMessage());
+            return null;
         }
     }
 
