@@ -153,30 +153,37 @@ Con el servicio corriendo, abre **http://localhost:8082/swagger-ui.html**: ahí 
 
 ## Despliegue en la nube
 
-Contrato: JAR nativo en **Clever Cloud** (o Koyeb) con **MySQL de Clever Cloud**.
+JAR nativo en **Clever Cloud** (zona Montreal, instancia **XS**) con **MySQL de Clever Cloud** (add-on `db-autenticacion`, plan DEV gratis).
 
-**Clever Cloud:** Create › Application › Java + Maven › repositorio `eventoitch-ms-autenticacion`. Variables del proveedor: `CC_JAVA_VERSION=21`, `MAVEN_DEPLOY_GOAL=package -DskipTests`, `CC_RUN_COMMAND=java -jar target/ms-autenticacion-0.0.1-SNAPSHOT.jar`. Agregar el add-on MySQL y armar `DB_URL` con sus datos.
+**Clever Cloud:** Create › Application › Java + Maven › repositorio `eventoitch-ms-autenticacion` (rama `main`). Cómo compila y arranca lo dice `clevercloud/maven.json` (`package -DskipTests` y el JAR de `target/`); sus variables de Maven no siempre se aplican, por eso va en ese archivo. Variable del proveedor: `CC_JAVA_VERSION=21`.
 
-**Koyeb (alternativa):** Create Service › GitHub › buildpack. Variable `MAVEN_CUSTOM_OPTS=-DskipTests`; comando de inicio `java -jar target/ms-autenticacion-0.0.1-SNAPSHOT.jar`; health check `/actuator/health`.
+- **Tamaño XS (1 CPU, 1 GB), no nano:** en la nano (CPU compartida) el micro tardaba de 1 a 7 s en responder y el front mostraba "no responde"; en XS responde en 0.3 s. Se cobra por segundo (16 € por 30 días).
+- **Pocas conexiones:** el MySQL DEV acepta solo 5 conexiones y en cada despliegue corren dos instancias al mismo tiempo. Por eso `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=2` y `SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE=1`; con más, la instancia nueva no arranca (`max_user_connections`).
+- **Koyeb y Azure no sirvieron (17-nov-2026):** Koyeb ya no tiene plan gratis para cuentas nuevas y Azure for Students tiene cuota 0 para App Service.
 
 Variables propias:
 - `INTERNAL_API_KEY` (la misma que ms-usuarios) y `USUARIOS_URL=https://` + la dirección de ms-usuarios.
 - `ADMIN_PASSWORD` (más `ADMIN_RFC`, `ADMIN_EMAIL`, `ADMIN_NOMBRE`, `ADMIN_APELLIDOS`): con ellas se crea el primer administrador. La contraseña debe cumplir las reglas de contraseña (letras y números, sin la palabra admin ni el usuario).
 - `FRONT_URL=https://` + el front en Vercel (para los enlaces de los correos).
 - `CONFIAR_PROXY=true`: en la nube todas las peticiones llegan por el proxy del proveedor; sin esto el límite por IP contaría a todos como una sola IP.
+
 Variables comunes (además de las de la tabla de arriba):
 
 | Variable | Valor en la nube |
 | --- | --- |
-| `DB_URL` | `jdbc:mysql://HOST:PUERTO/BASE?sslMode=REQUIRED&serverTimezone=America/Mexico_City` (los datos los da el proveedor de la base) |
+| `DB_URL` | `jdbc:mysql://HOST:3306/BASE?sslMode=PREFERRED&serverTimezone=America/Mexico_City` (host y base del add-on; cópialos con el botón, la `l` y el `1` se confunden) |
 | `JWT_SECRET` | La misma llave de todo el equipo (nunca en el código) |
-| `EUREKA_ENABLED` / `EUREKA_URL` | `true` / `https://EUREKA-DEL-EQUIPO/eureka` |
+| `EUREKA_ENABLED` / `EUREKA_URL` | `true` / `https://eventoitch-eureka.onrender.com/eureka` |
 | `EUREKA_PREFER_IP` / `EUREKA_HTTP` / `EUREKA_HTTPS` | `false` / `false` / `true` (se registra con su nombre público y https:443) |
-| `EUREKA_HOSTNAME` | El nombre público del servicio, sin `https://` (ej. `ms-autenticacion.cleverapps.io`) |
-| `CORS_ORIGENES` | La URL del front en Vercel (ej. `https://eventoitch.vercel.app`) |
+| `EUREKA_HOSTNAME` | `app-da385a8b-7643-44a4-bbcd-17e19d0061f3.cleverapps.io` |
+| `USUARIOS_URL` | `https://eventoitch-ms-usuarios-production.up.railway.app` |
+| `FRONT_URL` | `https://eventoitch-front.vercel.app` |
+| `CORS_ORIGENES` | `http://localhost:5173,https://eventoitch-front.vercel.app` |
 
 `PORT` lo pone el proveedor solo. Las pruebas no se corren al construir en la nube (`-DskipTests`): necesitan la base y ya corren en GitHub Actions.
 
+**Apagar y prender (para no gastar):** Overview › *STOP APP* (detenida no cobra la instancia). Para prender: *START* (tarda de 3 a 5 min). La base DEV es gratis y se queda encendida.
+
 ## URL pública
 
-Pendiente.
+https://app-da385a8b-7643-44a4-bbcd-17e19d0061f3.cleverapps.io (salud: `/actuator/health`)
