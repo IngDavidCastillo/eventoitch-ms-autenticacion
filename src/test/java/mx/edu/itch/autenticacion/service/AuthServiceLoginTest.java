@@ -248,6 +248,7 @@ class AuthServiceLoginTest {
         perfil.setId(20L);
         when(registroMapper.calcularUsername(dto)).thenReturn("LULU800101AB1");
         when(credencialRepository.findByUsernameIgnoreCase("LULU800101AB1")).thenReturn(Optional.empty());
+        when(registroMapper.toUsuarioRemoto(dto)).thenReturn(new mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO());
         when(usuariosClient.crear(any())).thenReturn(perfil);
         when(credencialRepository.findByUsuarioId(20L)).thenReturn(Optional.empty());
         when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -358,5 +359,97 @@ class AuthServiceLoginTest {
         assertThat(credencial.getTokenActivo()).isEqualTo("jti-nuevo");
         verify(alertaSeguridadService).alIniciarSesion(eq(credencial), eq(cliente), any());
         verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.EXITOSO, cliente);
+    }
+    // ---------- Correo sin verificar (contrato, seccion 8) ----------
+
+    /** Ana con la contrasena correcta y su perfil ACTIVO; emailVerificado = lo que diga ms-usuarios. */
+    private void anaConCorreo(Boolean emailVerificado) {
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.of(credencial));
+        when(passwordEncoder.matches("buena", "hash")).thenReturn(true);
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(15L);
+        perfil.setEstado("ACTIVO");
+        perfil.setTipoUsuario("ESTUDIANTE");
+        perfil.setEmail("ana.torres@chilpancingo.tecnm.mx");
+        perfil.setEmailVerificado(emailVerificado);
+        when(usuariosClient.buscarPorId(15L)).thenReturn(perfil);
+    }
+
+    @Test
+    void conElCorreoSinVerificarNoEntraYSeGuardaEnAccesos() {
+        anaConCorreo(false);
+
+        assertThatThrownBy(() -> authService.login(login("buena"), cliente))
+                .isInstanceOf(mx.edu.itch.autenticacion.exception.EmailNoVerificadoException.class)
+                .hasMessage("Confirma tu correo: te mandamos un codigo a a***@chilpancingo.tecnm.mx");
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.EMAIL_NO_VERIFICADO, cliente);
+        verify(jwtService, never()).generar(anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void conLaVerificacionApagadaEntraAunqueNoHayaConfirmado() {
+        ReflectionTestUtils.setField(authService, "emailObligatorio", false);
+        anaConCorreo(false);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
+    }
+
+    @Test
+    void siMsUsuariosNoMandaElCampoSeTomaComoVerificado() {
+        anaConCorreo(null); // ms-usuarios todavia sin la verificacion
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
+    }
+
+    @Test
+    void elRegistroPublicoSinVerificarNoDaTokenYDiceAQuienSeMandoElCodigo() {
+        var dto = new mx.edu.itch.autenticacion.dto.RegistroRequestDTO();
+        dto.setNombre("Ana");
+        dto.setTipoUsuario(Rol.ESTUDIANTE);
+        dto.setPassword("MiClave2026");
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(15L);
+        perfil.setEmail("ana.torres@chilpancingo.tecnm.mx");
+        perfil.setEmailVerificado(false);
+        when(registroMapper.calcularUsername(dto)).thenReturn("20520123");
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.empty());
+        when(registroMapper.toUsuarioRemoto(dto)).thenReturn(new mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO());
+        when(usuariosClient.crear(any())).thenReturn(perfil);
+        when(credencialRepository.findByUsuarioId(15L)).thenReturn(Optional.empty());
+        when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+
+        AuthResponseDTO r = authService.registrarPublico(dto, cliente);
+
+        assertThat(r.getToken()).isNull();
+        assertThat(r.getRequiereVerificarEmail()).isTrue();
+        assertThat(r.getEmailEnmascarado()).isEqualTo("a***@chilpancingo.tecnm.mx");
+        assertThat(r.getMessage()).contains("codigo de 6 digitos");
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().getTokenActivo()).isNull(); // no quedo ninguna sesion abierta
+        verify(accesoService, never()).registrar(any(), anyString(), eq(ResultadoAcceso.EXITOSO), any());
+    }
+
+    @Test
+    void lasCuentasQueCreaUnAdministradorNacenConElCorreoVerificado() {
+        var dto = prepararRegistroPorAdmin("Temporal2026");
+
+        authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO> remoto =
+                org.mockito.ArgumentCaptor.forClass(mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO.class);
+        verify(usuariosClient).crear(remoto.capture());
+        assertThat(remoto.getValue().getEmailVerificado()).isTrue();
+    }
+
+    @Test
+    void elCorreoSeEnmascara() {
+        assertThat(AuthService.enmascarar("ana.torres@chilpancingo.tecnm.mx")).isEqualTo("a***@chilpancingo.tecnm.mx");
+        assertThat(AuthService.enmascarar(null)).isEqualTo("tu correo");
     }
 }

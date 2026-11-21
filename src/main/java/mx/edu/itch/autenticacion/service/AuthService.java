@@ -27,6 +27,7 @@ import mx.edu.itch.autenticacion.dto.PasswordTemporalPendienteDTO;
 import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
+import mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
@@ -34,6 +35,7 @@ import mx.edu.itch.autenticacion.entity.ResultadoAcceso;
 import mx.edu.itch.autenticacion.entity.Rol;
 import mx.edu.itch.autenticacion.exception.ConflictoException;
 import mx.edu.itch.autenticacion.exception.CuentaBloqueadaException;
+import mx.edu.itch.autenticacion.exception.EmailNoVerificadoException;
 import mx.edu.itch.autenticacion.exception.NoAutenticadoException;
 import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.exception.SinPermisoException;
@@ -87,6 +89,10 @@ public class AuthService {
     @Value("${front.url:http://localhost:5173}")
     private String frontUrl;
 
+    /** false = deja entrar aunque no haya confirmado su correo (VERIFICACION_EMAIL_OBLIGATORIA). */
+    @Value("${verificacion.email-obligatoria:true}")
+    private boolean emailObligatorio = true;
+
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
     public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
         if (!ROLES_PUBLICOS.contains(dto.getTipoUsuario())) {
@@ -98,6 +104,9 @@ public class AuthService {
                     List.of("password: es obligatoria"));
         }
         AuthResponseDTO respuesta = registrar(dto, false);
+        if (Boolean.TRUE.equals(respuesta.getRequiereVerificarEmail())) {
+            return respuesta; // sin sesion hasta que confirme su correo con el codigo
+        }
         // El registro deja la sesion abierta: cuenta como su primer acceso (asi ese navegador ya es "conocido")
         accesoService.registrar(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto), ResultadoAcceso.EXITOSO,
                 cliente);
@@ -166,8 +175,13 @@ public class AuthService {
             throw new ConflictoException("Ya existe una cuenta con el username " + username);
         }
 
-        // 2. Crear el perfil en ms-usuarios (si estaba INACTIVO, ms-usuarios lo reactiva y devuelve el mismo id)
-        UsuarioRemotoResponseDTO perfil = usuariosClient.crear(registroMapper.toUsuarioRemoto(dto));
+        // 2. Crear el perfil en ms-usuarios (si estaba INACTIVO, ms-usuarios lo reactiva y devuelve el mismo id).
+        //    Las cuentas que crea un ADMINISTRADOR nacen con el correo verificado (el responde por ellas); las del
+        //    registro publico quedan sin verificar y ms-usuarios les manda el codigo de 6 digitos.
+        UsuarioRemotoRequestDTO remoto = registroMapper.toUsuarioRemoto(dto);
+        remoto.setEmailVerificado(porAdministrador ? Boolean.TRUE : null);
+        UsuarioRemotoResponseDTO perfil = usuariosClient.crear(remoto);
+        boolean sinSesion = porAdministrador || debeVerificar(perfil);
 
         // 3. Guardar la credencial con la contrasena en BCrypt.
         //    Si es una cuenta reactivada se reutiliza su credencial con la contrasena nueva.
@@ -181,7 +195,7 @@ public class AuthService {
         credencial.setRol(dto.getTipoUsuario());
         credencial.setUltimoAcceso(LocalDateTime.now());
         credencial.setUltimaActividad(credencial.getUltimoAcceso());
-        credencial.setTokenActivo(porAdministrador ? null : jti);
+        credencial.setTokenActivo(sinSesion ? null : jti);
         credencial.setDebeCambiarPassword(porAdministrador);
         try {
             credencial = credencialRepository.saveAndFlush(credencial);
@@ -191,12 +205,42 @@ public class AuthService {
             throw e;
         }
 
-        // 5. Generar el JWT (y pasar el aviso del correo de bienvenida que mando ms-usuarios)
-        AuthResponseDTO respuesta = porAdministrador
+        // 5. Generar el JWT (y pasar el aviso del correo que mando ms-usuarios).
+        //    Sin token si lo creo un ADMINISTRADOR o si falta confirmar el correo.
+        AuthResponseDTO respuesta = sinSesion
                 ? new AuthResponseDTO(null, null, 0, credencial.getUsuarioId(), credencial.getRol())
                 : respuesta(credencial, jti);
         respuesta.setAvisoCorreo(perfil.getAvisoCorreo());
+        if (!porAdministrador && sinSesion) {
+            respuesta.setRequiereVerificarEmail(true);
+            respuesta.setEmailEnmascarado(enmascarar(perfil.getEmail()));
+            respuesta.setMessage("Tu cuenta ya esta creada. Te mandamos un codigo de 6 digitos a "
+                    + enmascarar(perfil.getEmail()) + " para confirmar tu correo; despues ya puedes iniciar sesion.");
+        }
         return respuesta;
+    }
+
+    /** true si hay que confirmar el correo antes de entrar (null = ms-usuarios viejo, se toma como verificado). */
+    private boolean debeVerificar(UsuarioRemotoResponseDTO perfil) {
+        return emailObligatorio && Boolean.FALSE.equals(perfil.getEmailVerificado());
+    }
+
+    /** Paso 3b del login: correo sin confirmar = 403 EMAIL_NO_VERIFICADO (se guarda en accesos). */
+    private void exigirCorreoVerificado(Comprobacion comprobacion, String username, DatosCliente cliente) {
+        if (debeVerificar(comprobacion.perfil())) {
+            accesoService.registrar(comprobacion.credencial().getUsuarioId(), username,
+                    ResultadoAcceso.EMAIL_NO_VERIFICADO, cliente);
+            throw new EmailNoVerificadoException("Confirma tu correo: te mandamos un codigo a "
+                    + enmascarar(comprobacion.perfil().getEmail()));
+        }
+    }
+
+    /** ana.torres@chilpancingo.tecnm.mx -> a***@chilpancingo.tecnm.mx (para no mostrar el correo completo). */
+    static String enmascarar(String email) {
+        if (email == null || !email.contains("@")) {
+            return "tu correo";
+        }
+        return email.charAt(0) + "***" + email.substring(email.indexOf('@'));
     }
 
     /** true si el perfil existe en ms-usuarios y esta ACTIVO. */
@@ -226,7 +270,8 @@ public class AuthService {
      */
     public ResultadoLogin login(LoginRequestDTO dto, DatosCliente cliente) {
         String username = dto.getUsername().trim();
-        Credencial credencial = comprobarCredenciales(username, dto.getPassword(), cliente);
+        Comprobacion comprobacion = comprobarCredenciales(username, dto.getPassword(), cliente);
+        Credencial credencial = comprobacion.credencial();
 
         // Contrasena temporal (la puso un ADMINISTRADOR): no hay token hasta que ponga una suya (202)
         if (credencial.isDebeCambiarPassword()) {
@@ -236,6 +281,7 @@ public class AuthService {
             return new ResultadoLogin(null, new PasswordTemporalPendienteDTO(true,
                     "Tu contrasena es temporal: un administrador la restablecio. Pon una nueva para entrar."));
         }
+        exigirCorreoVerificado(comprobacion, username, cliente);
         return new ResultadoLogin(abrirSesion(credencial, username, cliente), null);
     }
 
@@ -250,7 +296,8 @@ public class AuthService {
      */
     public AuthResponseDTO cambiarPasswordTemporal(PasswordTemporalRequestDTO dto, DatosCliente cliente) {
         String username = dto.getUsername().trim();
-        Credencial credencial = comprobarCredenciales(username, dto.getPasswordActual(), cliente);
+        Comprobacion comprobacion = comprobarCredenciales(username, dto.getPasswordActual(), cliente);
+        Credencial credencial = comprobacion.credencial();
         if (!credencial.isDebeCambiarPassword()) {
             throw new ValidacionException("Esta cuenta no tiene una contrasena temporal; cambiala en Mi perfil");
         }
@@ -263,14 +310,16 @@ public class AuthService {
         credencialRepository.save(credencial);
         log.info("{} cambio su contrasena temporal", credencial.getUsername());
         alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
+        // La contrasena ya cambio; si ademas le falta confirmar el correo, primero eso (403)
+        exigirCorreoVerificado(comprobacion, username, cliente);
         return abrirSesion(credencial, username, cliente);
     }
 
     /**
      * Pasos 1 a 3 del login: que exista, que no este bloqueada, que la contrasena coincida (si no, suma un intento)
-     * y que el perfil este ACTIVO. Devuelve la credencial con el rol al dia.
+     * y que el perfil este ACTIVO. Devuelve la credencial con el rol al dia y el perfil de ms-usuarios.
      */
-    private Credencial comprobarCredenciales(String username, String password, DatosCliente cliente) {
+    private Comprobacion comprobarCredenciales(String username, String password, DatosCliente cliente) {
         Optional<Credencial> encontrada = credencialRepository.findByUsernameIgnoreCase(username);
         if (encontrada.isEmpty()) {
             // Mismo 401 que una contrasena mala: no se revela si el username existe
@@ -312,7 +361,11 @@ public class AuthService {
         if (perfil.getTipoUsuario() != null) {
             credencial.setRol(Rol.valueOf(perfil.getTipoUsuario()));
         }
-        return credencial;
+        return new Comprobacion(credencial, perfil);
+    }
+
+    /** Credencial con la contrasena ya revisada y su perfil de ms-usuarios (para saber si confirmo su correo). */
+    private record Comprobacion(Credencial credencial, UsuarioRemotoResponseDTO perfil) {
     }
 
     /** Paso 4: login correcto. Token nuevo, contador de fallos en 0 e historial. */

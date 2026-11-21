@@ -39,6 +39,21 @@ public class AuthResponseDTO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String passwordTemporal;
 
+    /** Solo en el registro publico: true = no hay token hasta que confirme su correo con el codigo. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean requiereVerificarEmail;
+
+    /** Solo con requiereVerificarEmail: a donde se mando el codigo, enmascarado (a***@chilpancingo.tecnm.mx). */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String emailEnmascarado;
+
+    /** Solo con requiereVerificarEmail: que sigue, para mostrarlo tal cual. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String message;
+
     public AuthResponseDTO(String token, String tipo, long expiraEnSegundos, Long usuarioId, Rol rol) {
         this.token = token;
         this.tipo = tipo;

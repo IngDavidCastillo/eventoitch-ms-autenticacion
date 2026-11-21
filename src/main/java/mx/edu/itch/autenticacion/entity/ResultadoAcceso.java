@@ -13,5 +13,7 @@ public enum ResultadoAcceso {
     /** La cuenta estaba bloqueada por intentos fallidos (429), aunque la contrasena fuera correcta. */
     CUENTA_BLOQUEADA,
     /** El perfil esta INACTIVO en ms-usuarios (403). */
-    CUENTA_INACTIVA
+    CUENTA_INACTIVA,
+    /** La contrasena es correcta pero no ha confirmado su correo (403 EMAIL_NO_VERIFICADO). */
+    EMAIL_NO_VERIFICADO
 }
