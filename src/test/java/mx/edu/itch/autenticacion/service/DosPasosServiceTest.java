@@ -211,4 +211,11 @@ class DosPasosServiceTest {
         assertThat(ana.isDosPasosActivo()).isFalse();
         assertThat(ana.getTokenActivo()).isNull();
     }
+
+    @Test
+    void quitarloAQuienNoLoTieneResponde409() {
+        assertThatThrownBy(() -> service.quitarPorAdministrador(15L,
+                new UsuarioAutenticado(1L, "ADMIN", "ADMINISTRADOR", "x", true), null))
+                .isInstanceOf(ConflictoException.class);
+    }
 }
