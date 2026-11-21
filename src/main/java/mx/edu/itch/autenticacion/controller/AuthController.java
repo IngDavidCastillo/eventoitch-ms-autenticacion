@@ -6,6 +6,7 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,6 +23,12 @@ import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AccesoResponseDTO;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
+import mx.edu.itch.autenticacion.dto.CodigoDosPasosRequestDTO;
+import mx.edu.itch.autenticacion.dto.CodigosRespaldoDTO;
+import mx.edu.itch.autenticacion.dto.DesactivarDosPasosRequestDTO;
+import mx.edu.itch.autenticacion.dto.DosPasosEstadoDTO;
+import mx.edu.itch.autenticacion.dto.DosPasosInicioDTO;
+import mx.edu.itch.autenticacion.dto.LoginDosPasosRequestDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
@@ -31,6 +38,7 @@ import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.service.AccesoService;
 import mx.edu.itch.autenticacion.service.AuthService;
+import mx.edu.itch.autenticacion.service.DosPasosService;
 import mx.edu.itch.autenticacion.service.EnlaceRestablecerService;
 
 /**
@@ -45,6 +53,7 @@ public class AuthController {
     private final AuthService authService;
     private final AccesoService accesoService;
     private final EnlaceRestablecerService enlaceRestablecerService;
+    private final DosPasosService dosPasosService;
 
     /** Publico: solo ESTUDIANTE o INVITADO. */
     @PostMapping("/registro")
@@ -65,19 +74,80 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<Object> login(@Valid @RequestBody LoginRequestDTO dto, HttpServletRequest request) {
         // IP y navegador para la tabla accesos y las alertas de seguridad
-        AuthService.ResultadoLogin resultado = authService.login(dto, DatosCliente.de(request));
+        return responder(authService.login(dto, DatosCliente.de(request)));
+    }
+
+    /**
+     * 200 con el token, o 202 si falta algo: cambiar la contrasena temporal (POST /password/temporal) o el codigo
+     * de la verificacion en dos pasos (POST /login/dos-pasos con el desafio).
+     */
+    private static ResponseEntity<Object> responder(AuthService.ResultadoLogin resultado) {
         if (resultado.pendiente() != null) {
-            // 202: la contrasena es temporal, hay que cambiarla con POST /password/temporal
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(resultado.pendiente());
+        }
+        if (resultado.dosPasos() != null) {
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(resultado.dosPasos());
         }
         return ResponseEntity.ok(resultado.sesion());
     }
 
-    /** Publico: cambiar la contrasena temporal (la puso un ADMINISTRADOR) por una propia. Responde el token. */
+    /** Publico: segundo paso del login con el desafio y el codigo de la app (o uno de respaldo). */
+    @PostMapping("/login/dos-pasos")
+    public AuthResponseDTO loginDosPasos(@Valid @RequestBody LoginDosPasosRequestDTO dto, HttpServletRequest request) {
+        return authService.loginDosPasos(dto, DatosCliente.de(request));
+    }
+
+    /**
+     * Publico: cambiar la contrasena temporal (la puso un ADMINISTRADOR) por una propia. Responde el token, o 202
+     * con el desafio si la cuenta tiene verificacion en dos pasos.
+     */
     @PostMapping("/password/temporal")
-    public AuthResponseDTO cambiarPasswordTemporal(@Valid @RequestBody PasswordTemporalRequestDTO dto,
+    public ResponseEntity<Object> cambiarPasswordTemporal(@Valid @RequestBody PasswordTemporalRequestDTO dto,
             HttpServletRequest request) {
-        return authService.cambiarPasswordTemporal(dto, DatosCliente.de(request));
+        return responder(authService.cambiarPasswordTemporal(dto, DatosCliente.de(request)));
+    }
+
+    // ---------- Verificacion en dos pasos (contrato, seccion 8) ----------
+
+    @GetMapping("/dos-pasos")
+    public DosPasosEstadoDTO estadoDosPasos(@AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        return dosPasosService.estado(solicitante);
+    }
+
+    /** Secreto nuevo y la direccion otpauth:// para el QR (todavia no queda activo). */
+    @PostMapping("/dos-pasos/iniciar")
+    public DosPasosInicioDTO iniciarDosPasos(@AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        return dosPasosService.iniciar(solicitante);
+    }
+
+    /** Con el primer codigo de la app se enciende; regresa los 10 codigos de respaldo (solo esta vez). */
+    @PostMapping("/dos-pasos/activar")
+    public CodigosRespaldoDTO activarDosPasos(@AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @Valid @RequestBody CodigoDosPasosRequestDTO dto, HttpServletRequest request) {
+        return dosPasosService.activar(solicitante, dto.getCodigo(), DatosCliente.de(request));
+    }
+
+    /** Otros 10 codigos de respaldo (los anteriores dejan de servir). */
+    @PostMapping("/dos-pasos/codigos")
+    public CodigosRespaldoDTO nuevosCodigos(@AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @Valid @RequestBody CodigoDosPasosRequestDTO dto, HttpServletRequest request) {
+        return dosPasosService.regenerarCodigos(solicitante, dto.getCodigo(), DatosCliente.de(request));
+    }
+
+    /** Apagarlo (con contrasena y codigo). No se puede si su rol lo tiene obligatorio. */
+    @DeleteMapping("/dos-pasos")
+    public ResponseEntity<Void> desactivarDosPasos(@AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @Valid @RequestBody DesactivarDosPasosRequestDTO dto, HttpServletRequest request) {
+        dosPasosService.desactivar(solicitante, dto.getPassword(), dto.getCodigo(), DatosCliente.de(request));
+        return ResponseEntity.noContent().build();
+    }
+
+    /** ADMINISTRADOR: quitarselo a alguien que perdio el celular y los codigos (cierra su sesion). */
+    @DeleteMapping("/admin/usuarios/{usuarioId}/dos-pasos")
+    public ResponseEntity<Void> quitarDosPasos(@PathVariable Long usuarioId,
+            @AuthenticationPrincipal UsuarioAutenticado solicitante, HttpServletRequest request) {
+        dosPasosService.quitarPorAdministrador(usuarioId, solicitante, DatosCliente.de(request));
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout")

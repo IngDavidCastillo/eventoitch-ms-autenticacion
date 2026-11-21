@@ -57,6 +57,16 @@ public class AlertaSeguridadService {
     }
 
     /** Alerta 2: se cambio la contrasena. */
+    /**
+     * Alerta 7: cambio en la verificacion en dos pasos (activada, desactivada, quitada por un administrador o
+     * codigos de respaldo nuevos). Se manda aunque ALERTAS_SEGURIDAD=false.
+     */
+    public void dosPasos(Credencial credencial, String que, DatosCliente cliente) {
+        notificacionClient.enviarSiempre(credencial.getUsuarioId(), "Alerta de seguridad: verificación en dos pasos",
+                "En tu cuenta " + credencial.getUsername() + " " + que + " el "
+                        + LocalDateTime.now().format(FECHA_HORA) + ".\n" + (cliente != null ? lugar(cliente) : "") + FIRMA);
+    }
+
     public void passwordCambiada(Credencial credencial, DatosCliente cliente) {
         notificacionClient.enviar(credencial.getUsuarioId(), "Alerta de seguridad: tu contraseña cambió",
                 "La contraseña de tu cuenta " + credencial.getUsername() + " se cambió el "

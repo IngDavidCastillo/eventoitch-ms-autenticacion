@@ -49,6 +49,16 @@ public class AuthResponseDTO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String emailEnmascarado;
 
+    /** true si esta sesion entro con el codigo de la verificacion en dos pasos (igual que el claim dosPasos). */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean dosPasos;
+
+    /** true si su rol tiene el 2FA obligatorio y todavia no lo activa: el front lo lleva a activarlo. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean requiereActivarDosPasos;
+
     /** Solo con requiereVerificarEmail: que sigue, para mostrarlo tal cual. */
     @Setter
     @JsonInclude(JsonInclude.Include.NON_NULL)

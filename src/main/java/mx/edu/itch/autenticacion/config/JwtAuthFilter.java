@@ -27,9 +27,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     public static final String ATRIBUTO_ERROR = "errorAutenticacion";
 
     private final JwtService jwtService;
+    private final DosPasosObligatorio dosPasos;
 
-    public JwtAuthFilter(JwtService jwtService) {
+    public JwtAuthFilter(JwtService jwtService, DosPasosObligatorio dosPasos) {
         this.jwtService = jwtService;
+        this.dosPasos = dosPasos;
     }
 
     @Override
@@ -43,7 +45,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             String token = header.substring(7).trim();
             try {
                 UsuarioAutenticado usuario = jwtService.validar(token);
-                var autoridades = List.of(new SimpleGrantedAuthority("ROLE_" + usuario.rol()));
+                // Rol con 2FA obligatorio que entro sin el codigo: no recibe su ROLE_ (las rutas de su rol dan 403
+                // DOS_PASOS_REQUERIDO), pero sigue autenticado para lo basico y para activar el 2FA
+                String autoridad = dosPasos.pendiente(usuario.rol(), usuario.dosPasos())
+                        ? "ROLE_" + usuario.rol() + "_SIN_DOS_PASOS"
+                        : "ROLE_" + usuario.rol();
+                var autoridades = List.of(new SimpleGrantedAuthority(autoridad));
                 var autenticacion = new UsernamePasswordAuthenticationToken(usuario, null, autoridades);
                 SecurityContextHolder.getContext().setAuthentication(autenticacion);
             } catch (ExpiredJwtException e) {
