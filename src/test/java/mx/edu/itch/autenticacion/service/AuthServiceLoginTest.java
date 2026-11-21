@@ -69,6 +69,10 @@ class AuthServiceLoginTest {
     GeneradorPassword generadorPassword;
     @Mock
     mx.edu.itch.autenticacion.client.NotificacionClient notificacionClient;
+    @Mock
+    DosPasosService dosPasosService;
+    @Mock
+    mx.edu.itch.autenticacion.config.DosPasosObligatorio dosPasosObligatorio;
 
     @InjectMocks
     AuthService authService;
@@ -205,7 +209,7 @@ class AuthServiceLoginTest {
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
         when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
 
-        AuthResponseDTO respuesta = authService.cambiarPasswordTemporal(cambio("Temporal2026", "MiPropia2026"), cliente);
+        AuthResponseDTO respuesta = authService.cambiarPasswordTemporal(cambio("Temporal2026", "MiPropia2026"), cliente).sesion();
 
         assertThat(respuesta.getToken()).isEqualTo("token");
         assertThat(credencial.isDebeCambiarPassword()).isFalse();
@@ -248,6 +252,7 @@ class AuthServiceLoginTest {
         perfil.setId(20L);
         when(registroMapper.calcularUsername(dto)).thenReturn("LULU800101AB1");
         when(credencialRepository.findByUsernameIgnoreCase("LULU800101AB1")).thenReturn(Optional.empty());
+        when(registroMapper.toUsuarioRemoto(dto)).thenReturn(new mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO());
         when(usuariosClient.crear(any())).thenReturn(perfil);
         when(credencialRepository.findByUsuarioId(20L)).thenReturn(Optional.empty());
         when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -358,5 +363,186 @@ class AuthServiceLoginTest {
         assertThat(credencial.getTokenActivo()).isEqualTo("jti-nuevo");
         verify(alertaSeguridadService).alIniciarSesion(eq(credencial), eq(cliente), any());
         verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.EXITOSO, cliente);
+    }
+    // ---------- Correo sin verificar (contrato, seccion 8) ----------
+
+    /** Ana con la contrasena correcta y su perfil ACTIVO; emailVerificado = lo que diga ms-usuarios. */
+    private void anaConCorreo(Boolean emailVerificado) {
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.of(credencial));
+        when(passwordEncoder.matches("buena", "hash")).thenReturn(true);
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(15L);
+        perfil.setEstado("ACTIVO");
+        perfil.setTipoUsuario("ESTUDIANTE");
+        perfil.setEmail("ana.torres@chilpancingo.tecnm.mx");
+        perfil.setEmailVerificado(emailVerificado);
+        when(usuariosClient.buscarPorId(15L)).thenReturn(perfil);
+    }
+
+    @Test
+    void conElCorreoSinVerificarNoEntraYSeGuardaEnAccesos() {
+        anaConCorreo(false);
+
+        assertThatThrownBy(() -> authService.login(login("buena"), cliente))
+                .isInstanceOf(mx.edu.itch.autenticacion.exception.EmailNoVerificadoException.class)
+                .hasMessage("Confirma tu correo: te mandamos un codigo a a***@chilpancingo.tecnm.mx");
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.EMAIL_NO_VERIFICADO, cliente);
+        verify(jwtService, never()).generar(anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void conLaVerificacionApagadaEntraAunqueNoHayaConfirmado() {
+        ReflectionTestUtils.setField(authService, "emailObligatorio", false);
+        anaConCorreo(false);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
+    }
+
+    @Test
+    void siMsUsuariosNoMandaElCampoSeTomaComoVerificado() {
+        anaConCorreo(null); // ms-usuarios todavia sin la verificacion
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
+    }
+
+    @Test
+    void elRegistroPublicoSinVerificarNoDaTokenYDiceAQuienSeMandoElCodigo() {
+        var dto = new mx.edu.itch.autenticacion.dto.RegistroRequestDTO();
+        dto.setNombre("Ana");
+        dto.setTipoUsuario(Rol.ESTUDIANTE);
+        dto.setPassword("MiClave2026");
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(15L);
+        perfil.setEmail("ana.torres@chilpancingo.tecnm.mx");
+        perfil.setEmailVerificado(false);
+        when(registroMapper.calcularUsername(dto)).thenReturn("20520123");
+        when(credencialRepository.findByUsernameIgnoreCase("20520123")).thenReturn(Optional.empty());
+        when(registroMapper.toUsuarioRemoto(dto)).thenReturn(new mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO());
+        when(usuariosClient.crear(any())).thenReturn(perfil);
+        when(credencialRepository.findByUsuarioId(15L)).thenReturn(Optional.empty());
+        when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+
+        AuthResponseDTO r = authService.registrarPublico(dto, cliente);
+
+        assertThat(r.getToken()).isNull();
+        assertThat(r.getRequiereVerificarEmail()).isTrue();
+        assertThat(r.getEmailEnmascarado()).isEqualTo("a***@chilpancingo.tecnm.mx");
+        assertThat(r.getMessage()).contains("codigo de 6 digitos");
+        org.mockito.ArgumentCaptor<Credencial> guardada = org.mockito.ArgumentCaptor.forClass(Credencial.class);
+        verify(credencialRepository).saveAndFlush(guardada.capture());
+        assertThat(guardada.getValue().getTokenActivo()).isNull(); // no quedo ninguna sesion abierta
+        verify(accesoService, never()).registrar(any(), anyString(), eq(ResultadoAcceso.EXITOSO), any());
+    }
+
+    @Test
+    void lasCuentasQueCreaUnAdministradorNacenConElCorreoVerificado() {
+        var dto = prepararRegistroPorAdmin("Temporal2026");
+
+        authService.registrarPorAdministrador(dto, new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null));
+
+        org.mockito.ArgumentCaptor<mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO> remoto =
+                org.mockito.ArgumentCaptor.forClass(mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO.class);
+        verify(usuariosClient).crear(remoto.capture());
+        assertThat(remoto.getValue().getEmailVerificado()).isTrue();
+    }
+
+    @Test
+    void elCorreoSeEnmascara() {
+        assertThat(AuthService.enmascarar("ana.torres@chilpancingo.tecnm.mx")).isEqualTo("a***@chilpancingo.tecnm.mx");
+        assertThat(AuthService.enmascarar(null)).isEqualTo("tu correo");
+    }
+    // ---------- Login en dos pasos (contrato, seccion 8) ----------
+
+    @Test
+    void conDosPasosElLoginNoDaTokenSinoUnDesafio() {
+        anaConCorreo(true);
+        credencial.setDosPasosActivo(true);
+        when(dosPasosService.crearDesafio(credencial)).thenReturn("desafio-al-azar");
+
+        AuthService.ResultadoLogin r = authService.login(login("buena"), cliente);
+
+        assertThat(r.sesion()).isNull();
+        assertThat(r.dosPasos().requiereDosPasos()).isTrue();
+        assertThat(r.dosPasos().desafio()).isEqualTo("desafio-al-azar");
+        verify(jwtService, never()).generar(anyString(), any(), anyString(), anyString());
+    }
+
+    private mx.edu.itch.autenticacion.dto.LoginDosPasosRequestDTO segundoPaso(String codigo) {
+        var dto = new mx.edu.itch.autenticacion.dto.LoginDosPasosRequestDTO();
+        dto.setDesafio("desafio-al-azar");
+        dto.setCodigo(codigo);
+        credencial.setDosPasosActivo(true);
+        when(dosPasosService.buscarPorDesafio("desafio-al-azar")).thenReturn(Optional.of(credencial));
+        return dto;
+    }
+
+    @Test
+    void conElCodigoCorrectoEntraYElTokenDiceDosPasos() {
+        var dto = segundoPaso("123456");
+        when(dosPasosService.revisarCodigo(credencial, "123456")).thenReturn(DosPasosService.ResultadoCodigo.APP);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo", true)).thenReturn("token-2fa");
+
+        AuthResponseDTO r = authService.loginDosPasos(dto, cliente);
+
+        assertThat(r.getToken()).isEqualTo("token-2fa");
+        assertThat(r.getDosPasos()).isTrue();
+        verify(dosPasosService).limpiarDesafio(credencial); // el desafio ya no sirve otra vez
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.EXITOSO, cliente);
+    }
+
+    @Test
+    void conUnCodigoDeRespaldoTambienEntraYQuedaEnAccesos() {
+        var dto = segundoPaso("ABCDE-FGHJK");
+        when(dosPasosService.revisarCodigo(credencial, "ABCDE-FGHJK")).thenReturn(DosPasosService.ResultadoCodigo.RESPALDO);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo", true)).thenReturn("token-2fa");
+
+        authService.loginDosPasos(dto, cliente);
+
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.DOS_PASOS_RESPALDO, cliente);
+    }
+
+    @Test
+    void unCodigoMaloCuentaComoIntentoFallido() {
+        var dto = segundoPaso("000000");
+        credencial.setIntentosFallidos(2);
+        when(dosPasosService.revisarCodigo(credencial, "000000")).thenReturn(DosPasosService.ResultadoCodigo.INCORRECTO);
+
+        assertThatThrownBy(() -> authService.loginDosPasos(dto, cliente))
+                .isInstanceOf(NoAutenticadoException.class)
+                .hasMessage("Codigo incorrecto");
+        assertThat(credencial.getIntentosFallidos()).isEqualTo(3);
+        assertThat(credencial.getDesafioIntentos()).isEqualTo(1);
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.DOS_PASOS_INCORRECTO, cliente);
+    }
+
+    @Test
+    void unDesafioVencidoPideVolverAEscribirLaContrasena() {
+        var dto = segundoPaso("123456");
+        when(dosPasosService.desafioVencido(credencial)).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.loginDosPasos(dto, cliente))
+                .isInstanceOf(NoAutenticadoException.class)
+                .hasMessageContaining("vuelve a escribir");
+        verify(dosPasosService, never()).revisarCodigo(any(), anyString());
+    }
+
+    @Test
+    void siSuRolLoTieneObligatorioYNoLoActivoLaRespuestaLoDice() {
+        anaConCorreo(true);
+        when(dosPasosObligatorio.aplica("ESTUDIANTE")).thenReturn(true);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        AuthResponseDTO r = authService.login(login("buena"), cliente).sesion();
+
+        assertThat(r.getRequiereActivarDosPasos()).isTrue();
+        assertThat(r.getDosPasos()).isFalse();
     }
 }

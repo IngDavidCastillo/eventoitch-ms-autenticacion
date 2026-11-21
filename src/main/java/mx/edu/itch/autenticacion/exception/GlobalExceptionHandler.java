@@ -76,6 +76,12 @@ public class GlobalExceptionHandler {
         return respuesta(HttpStatus.UNAUTHORIZED, "NO_AUTENTICADO", ex.getMessage(), req, null);
     }
 
+    /** 403 EMAIL_NO_VERIFICADO: el front lleva a la pantalla para escribir el codigo del correo. */
+    @ExceptionHandler(EmailNoVerificadoException.class)
+    public ResponseEntity<ErrorResponseDTO> emailNoVerificado(EmailNoVerificadoException ex, HttpServletRequest req) {
+        return respuesta(HttpStatus.FORBIDDEN, "EMAIL_NO_VERIFICADO", ex.getMessage(), req, null);
+    }
+
     @ExceptionHandler({ SinPermisoException.class, AccessDeniedException.class })
     public ResponseEntity<ErrorResponseDTO> sinPermiso(RuntimeException ex, HttpServletRequest req) {
         String mensaje = ex instanceof SinPermisoException ? ex.getMessage() : "No tienes permiso para esta accion";

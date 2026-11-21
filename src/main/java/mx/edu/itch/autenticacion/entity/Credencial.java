@@ -86,6 +86,29 @@ public class Credencial {
     @Column(name = "restablecer_expira")
     private LocalDateTime restablecerExpira;
 
+    /** Verificacion en dos pasos (TOTP) encendida. DEFAULT 0: las cuentas que ya existen quedan sin 2FA. */
+    @Column(name = "dos_pasos_activo", nullable = false, columnDefinition = "BIT(1) NOT NULL DEFAULT 0")
+    private boolean dosPasosActivo;
+
+    /** Secreto TOTP cifrado con DOS_PASOS_LLAVE (CifradoSecreto). Existe desde "iniciar", aunque no este activo. */
+    @Column(name = "dos_pasos_secreto", length = 255)
+    private String dosPasosSecreto;
+
+    /** Ultimo paso de 30 s aceptado: un codigo de ese paso o anterior ya no sirve (no se puede reusar). */
+    @Column(name = "dos_pasos_ultimo_paso")
+    private Long dosPasosUltimoPaso;
+
+    /** Desafio del login en dos pasos: huella SHA-256 (el desafio nunca se guarda), vence en 5 min. */
+    @Column(name = "desafio_hash", length = 64, unique = true)
+    private String desafioHash;
+
+    @Column(name = "desafio_expira")
+    private LocalDateTime desafioExpira;
+
+    /** Codigos equivocados con el desafio actual; a los 5 se anula y hay que volver a escribir la contrasena. */
+    @Column(name = "desafio_intentos", nullable = false, columnDefinition = "INT NOT NULL DEFAULT 0")
+    private int desafioIntentos;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 

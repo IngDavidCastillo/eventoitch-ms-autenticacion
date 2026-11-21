@@ -39,6 +39,31 @@ public class AuthResponseDTO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String passwordTemporal;
 
+    /** Solo en el registro publico: true = no hay token hasta que confirme su correo con el codigo. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean requiereVerificarEmail;
+
+    /** Solo con requiereVerificarEmail: a donde se mando el codigo, enmascarado (a***@chilpancingo.tecnm.mx). */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String emailEnmascarado;
+
+    /** true si esta sesion entro con el codigo de la verificacion en dos pasos (igual que el claim dosPasos). */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean dosPasos;
+
+    /** true si su rol tiene el 2FA obligatorio y todavia no lo activa: el front lo lleva a activarlo. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean requiereActivarDosPasos;
+
+    /** Solo con requiereVerificarEmail: que sigue, para mostrarlo tal cual. */
+    @Setter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String message;
+
     public AuthResponseDTO(String token, String tipo, long expiraEnSegundos, Long usuarioId, Rol rol) {
         this.token = token;
         this.tipo = tipo;

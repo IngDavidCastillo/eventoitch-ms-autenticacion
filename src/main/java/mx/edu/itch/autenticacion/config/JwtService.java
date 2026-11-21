@@ -43,12 +43,18 @@ public class JwtService {
     }
 
     public String generar(String username, Long usuarioId, String rol, String jti) {
+        return generar(username, usuarioId, rol, jti, false);
+    }
+
+    /** dosPasos: la sesion entro con el codigo de la verificacion en dos pasos (claim "dosPasos", seccion 5). */
+    public String generar(String username, Long usuarioId, String rol, String jti, boolean dosPasos) {
         long ahora = System.currentTimeMillis();
         return Jwts.builder()
                 .id(jti)
                 .subject(username)
                 .claim("usuarioId", usuarioId)
                 .claim("rol", rol)
+                .claim("dosPasos", dosPasos)
                 .issuedAt(new Date(ahora))
                 .expiration(new Date(ahora + expiracionSegundos * 1000))
                 .signWith(llave, Jwts.SIG.HS256)
@@ -74,6 +80,8 @@ public class JwtService {
         if (username == null || usuarioId == null || rol == null) {
             throw new MalformedJwtException("Al token le faltan claims (sub, usuarioId o rol)");
         }
-        return new UsuarioAutenticado(usuarioId.longValue(), username, rol, claims.getId());
+        // Los tokens de antes no traen el claim: cuentan como sin verificacion en dos pasos
+        boolean dosPasos = Boolean.TRUE.equals(claims.get("dosPasos", Boolean.class));
+        return new UsuarioAutenticado(usuarioId.longValue(), username, rol, claims.getId(), dosPasos);
     }
 }

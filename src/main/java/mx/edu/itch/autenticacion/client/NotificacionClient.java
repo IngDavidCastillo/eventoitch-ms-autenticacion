@@ -62,6 +62,15 @@ public class NotificacionClient {
         CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, html));
     }
 
+    /** Igual que enviar(), pero aunque ALERTAS_SEGURIDAD=false (alerta 7: cambios en la verificacion en dos pasos). */
+    public void enviarSiempre(Long usuarioId, String titulo, String mensaje) {
+        if (usuarioId == null) {
+            return;
+        }
+        String html = CorreoHtml.desdeTexto(mensaje);
+        CompletableFuture.runAsync(() -> enviarAhora(usuarioId, titulo, html));
+    }
+
     /**
      * Para los correos de la cuenta (usuario y contrasena temporal, enlace para restablecer): se manda en este
      * mismo hilo y se espera la respuesta, porque el administrador necesita saber si llego.

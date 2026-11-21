@@ -28,10 +28,22 @@ public class RevisionLlaves {
     @Value("${internal.api-key:}")
     private String llaveInterna;
 
+    @Value("${dos-pasos.llave:}")
+    private String llaveDosPasos;
+
     @PostConstruct
     void revisar() {
         revisarJwt(jwtSecret);
         revisarLlaveInterna(llaveInterna, jwtSecret);
+        revisarLlaveDosPasos(llaveDosPasos, jwtSecret, llaveInterna);
+    }
+
+    /** DOS_PASOS_LLAVE: como JWT_SECRET (32+, 12 distintos) y distinta de las otras dos. */
+    static void revisarLlaveDosPasos(String llave, String jwt, String interna) {
+        revisar("DOS_PASOS_LLAVE", llave, 32, 12);
+        if (llave.equals(jwt) || llave.equals(interna)) {
+            throw new IllegalStateException("DOS_PASOS_LLAVE debe ser distinta de JWT_SECRET y de INTERNAL_API_KEY");
+        }
     }
 
     static void revisarJwt(String llave) {

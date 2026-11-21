@@ -18,15 +18,19 @@ import lombok.RequiredArgsConstructor;
 import mx.edu.itch.autenticacion.client.NotificacionClient;
 import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.config.DatosCliente;
+import mx.edu.itch.autenticacion.config.DosPasosObligatorio;
 import mx.edu.itch.autenticacion.config.JwtService;
 import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AuthResponseDTO;
+import mx.edu.itch.autenticacion.dto.DosPasosPendienteDTO;
+import mx.edu.itch.autenticacion.dto.LoginDosPasosRequestDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordTemporalPendienteDTO;
 import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
 import mx.edu.itch.autenticacion.dto.RestablecerPasswordRequestDTO;
+import mx.edu.itch.autenticacion.dto.UsuarioRemotoRequestDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
@@ -34,6 +38,7 @@ import mx.edu.itch.autenticacion.entity.ResultadoAcceso;
 import mx.edu.itch.autenticacion.entity.Rol;
 import mx.edu.itch.autenticacion.exception.ConflictoException;
 import mx.edu.itch.autenticacion.exception.CuentaBloqueadaException;
+import mx.edu.itch.autenticacion.exception.EmailNoVerificadoException;
 import mx.edu.itch.autenticacion.exception.NoAutenticadoException;
 import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.exception.SinPermisoException;
@@ -82,10 +87,16 @@ public class AuthService {
     private final PoliticaPassword politicaPassword;
     private final GeneradorPassword generadorPassword;
     private final NotificacionClient notificacionClient;
+    private final DosPasosService dosPasosService;
+    private final DosPasosObligatorio dosPasosObligatorio;
 
     /** URL publica del front, para el enlace del correo de cuenta nueva (FRONT_URL). */
     @Value("${front.url:http://localhost:5173}")
     private String frontUrl;
+
+    /** false = deja entrar aunque no haya confirmado su correo (VERIFICACION_EMAIL_OBLIGATORIA). */
+    @Value("${verificacion.email-obligatoria:true}")
+    private boolean emailObligatorio = true;
 
     /** POST /auth/registro: solo ESTUDIANTE o INVITADO. */
     public AuthResponseDTO registrarPublico(RegistroRequestDTO dto, DatosCliente cliente) {
@@ -98,6 +109,9 @@ public class AuthService {
                     List.of("password: es obligatoria"));
         }
         AuthResponseDTO respuesta = registrar(dto, false);
+        if (Boolean.TRUE.equals(respuesta.getRequiereVerificarEmail())) {
+            return respuesta; // sin sesion hasta que confirme su correo con el codigo
+        }
         // El registro deja la sesion abierta: cuenta como su primer acceso (asi ese navegador ya es "conocido")
         accesoService.registrar(respuesta.getUsuarioId(), registroMapper.calcularUsername(dto), ResultadoAcceso.EXITOSO,
                 cliente);
@@ -166,8 +180,13 @@ public class AuthService {
             throw new ConflictoException("Ya existe una cuenta con el username " + username);
         }
 
-        // 2. Crear el perfil en ms-usuarios (si estaba INACTIVO, ms-usuarios lo reactiva y devuelve el mismo id)
-        UsuarioRemotoResponseDTO perfil = usuariosClient.crear(registroMapper.toUsuarioRemoto(dto));
+        // 2. Crear el perfil en ms-usuarios (si estaba INACTIVO, ms-usuarios lo reactiva y devuelve el mismo id).
+        //    Las cuentas que crea un ADMINISTRADOR nacen con el correo verificado (el responde por ellas); las del
+        //    registro publico quedan sin verificar y ms-usuarios les manda el codigo de 6 digitos.
+        UsuarioRemotoRequestDTO remoto = registroMapper.toUsuarioRemoto(dto);
+        remoto.setEmailVerificado(porAdministrador ? Boolean.TRUE : null);
+        UsuarioRemotoResponseDTO perfil = usuariosClient.crear(remoto);
+        boolean sinSesion = porAdministrador || debeVerificar(perfil);
 
         // 3. Guardar la credencial con la contrasena en BCrypt.
         //    Si es una cuenta reactivada se reutiliza su credencial con la contrasena nueva.
@@ -181,7 +200,7 @@ public class AuthService {
         credencial.setRol(dto.getTipoUsuario());
         credencial.setUltimoAcceso(LocalDateTime.now());
         credencial.setUltimaActividad(credencial.getUltimoAcceso());
-        credencial.setTokenActivo(porAdministrador ? null : jti);
+        credencial.setTokenActivo(sinSesion ? null : jti);
         credencial.setDebeCambiarPassword(porAdministrador);
         try {
             credencial = credencialRepository.saveAndFlush(credencial);
@@ -191,12 +210,42 @@ public class AuthService {
             throw e;
         }
 
-        // 5. Generar el JWT (y pasar el aviso del correo de bienvenida que mando ms-usuarios)
-        AuthResponseDTO respuesta = porAdministrador
+        // 5. Generar el JWT (y pasar el aviso del correo que mando ms-usuarios).
+        //    Sin token si lo creo un ADMINISTRADOR o si falta confirmar el correo.
+        AuthResponseDTO respuesta = sinSesion
                 ? new AuthResponseDTO(null, null, 0, credencial.getUsuarioId(), credencial.getRol())
-                : respuesta(credencial, jti);
+                : respuesta(credencial, jti, false);
         respuesta.setAvisoCorreo(perfil.getAvisoCorreo());
+        if (!porAdministrador && sinSesion) {
+            respuesta.setRequiereVerificarEmail(true);
+            respuesta.setEmailEnmascarado(enmascarar(perfil.getEmail()));
+            respuesta.setMessage("Tu cuenta ya esta creada. Te mandamos un codigo de 6 digitos a "
+                    + enmascarar(perfil.getEmail()) + " para confirmar tu correo; despues ya puedes iniciar sesion.");
+        }
         return respuesta;
+    }
+
+    /** true si hay que confirmar el correo antes de entrar (null = ms-usuarios viejo, se toma como verificado). */
+    private boolean debeVerificar(UsuarioRemotoResponseDTO perfil) {
+        return emailObligatorio && Boolean.FALSE.equals(perfil.getEmailVerificado());
+    }
+
+    /** Paso 3b del login: correo sin confirmar = 403 EMAIL_NO_VERIFICADO (se guarda en accesos). */
+    private void exigirCorreoVerificado(Comprobacion comprobacion, String username, DatosCliente cliente) {
+        if (debeVerificar(comprobacion.perfil())) {
+            accesoService.registrar(comprobacion.credencial().getUsuarioId(), username,
+                    ResultadoAcceso.EMAIL_NO_VERIFICADO, cliente);
+            throw new EmailNoVerificadoException("Confirma tu correo: te mandamos un codigo a "
+                    + enmascarar(comprobacion.perfil().getEmail()));
+        }
+    }
+
+    /** ana.torres@chilpancingo.tecnm.mx -> a***@chilpancingo.tecnm.mx (para no mostrar el correo completo). */
+    static String enmascarar(String email) {
+        if (email == null || !email.contains("@")) {
+            return "tu correo";
+        }
+        return email.charAt(0) + "***" + email.substring(email.indexOf('@'));
     }
 
     /** true si el perfil existe en ms-usuarios y esta ACTIVO. */
@@ -226,7 +275,8 @@ public class AuthService {
      */
     public ResultadoLogin login(LoginRequestDTO dto, DatosCliente cliente) {
         String username = dto.getUsername().trim();
-        Credencial credencial = comprobarCredenciales(username, dto.getPassword(), cliente);
+        Comprobacion comprobacion = comprobarCredenciales(username, dto.getPassword(), cliente);
+        Credencial credencial = comprobacion.credencial();
 
         // Contrasena temporal (la puso un ADMINISTRADOR): no hay token hasta que ponga una suya (202)
         if (credencial.isDebeCambiarPassword()) {
@@ -234,23 +284,88 @@ public class AuthService {
             credencialRepository.save(credencial);
             log.info("Login de {} con contrasena temporal: se pide cambiarla", credencial.getUsername());
             return new ResultadoLogin(null, new PasswordTemporalPendienteDTO(true,
-                    "Tu contrasena es temporal: un administrador la restablecio. Pon una nueva para entrar."));
+                    "Tu contrasena es temporal: un administrador la restablecio. Pon una nueva para entrar."), null);
         }
-        return new ResultadoLogin(abrirSesion(credencial, username, cliente), null);
+        exigirCorreoVerificado(comprobacion, username, cliente);
+        return abrirOPedirCodigo(credencial, username, cliente);
     }
 
-    /** Resultado de POST /auth/login: el token (200) o que falta cambiar la contrasena temporal (202). */
-    public record ResultadoLogin(AuthResponseDTO sesion, PasswordTemporalPendienteDTO pendiente) {
+    /**
+     * Resultado de POST /auth/login y de /password/temporal: el token (200), que falta cambiar la contrasena
+     * temporal (202) o que falta el codigo de la verificacion en dos pasos (202 con el desafio).
+     */
+    public record ResultadoLogin(AuthResponseDTO sesion, PasswordTemporalPendienteDTO pendiente,
+            DosPasosPendienteDTO dosPasos) {
     }
+
+    /**
+     * Contrasena correcta (y correo verificado): si la cuenta tiene 2FA se pide el codigo con un desafio de 5 min;
+     * si no, se abre la sesion. El contador de intentos fallidos NO se reinicia aqui: si se reiniciara, quien
+     * sepa la contrasena podria probar codigos sin fin volviendo a escribirla.
+     */
+    private ResultadoLogin abrirOPedirCodigo(Credencial credencial, String username, DatosCliente cliente) {
+        if (credencial.isDosPasosActivo()) {
+            String desafio = dosPasosService.crearDesafio(credencial);
+            return new ResultadoLogin(null, null, new DosPasosPendienteDTO(true, desafio,
+                    "Escribe el codigo de 6 digitos de tu app de autenticacion (o uno de tus codigos de respaldo)"));
+        }
+        return new ResultadoLogin(abrirSesion(credencial, username, cliente, false, ResultadoAcceso.EXITOSO), null, null);
+    }
+
+    /**
+     * POST /auth/login/dos-pasos (publico): segundo paso con el desafio del login y el codigo.
+     * Un codigo malo cuenta como intento fallido (mismo bloqueo que el login); a los 5 con el mismo desafio,
+     * el desafio se anula y hay que volver a escribir la contrasena.
+     */
+    public AuthResponseDTO loginDosPasos(LoginDosPasosRequestDTO dto, DatosCliente cliente) {
+        Credencial credencial = dosPasosService.buscarPorDesafio(dto.getDesafio().trim())
+                .orElseThrow(() -> new NoAutenticadoException(DESAFIO_VENCIDO));
+        String username = credencial.getUsername();
+        LocalDateTime ahora = LocalDateTime.now();
+        if (dosPasosService.desafioVencido(credencial)) {
+            dosPasosService.limpiarDesafio(credencial);
+            credencialRepository.save(credencial);
+            throw new NoAutenticadoException(DESAFIO_VENCIDO);
+        }
+        if (credencial.getBloqueadaHasta() != null && credencial.getBloqueadaHasta().isAfter(ahora)) {
+            dosPasosService.limpiarDesafio(credencial);
+            credencialRepository.save(credencial);
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.CUENTA_BLOQUEADA, cliente);
+            throw new CuentaBloqueadaException(mensajeBloqueo(credencial.getBloqueadaHasta()));
+        }
+
+        DosPasosService.ResultadoCodigo resultado = dosPasosService.revisarCodigo(credencial, dto.getCodigo());
+        if (resultado == DosPasosService.ResultadoCodigo.INCORRECTO) {
+            credencial.setDesafioIntentos(credencial.getDesafioIntentos() + 1);
+            boolean seBloqueo = sumarIntentoFallido(credencial, ahora, cliente); // tambien guarda
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.DOS_PASOS_INCORRECTO, cliente);
+            if (seBloqueo) {
+                dosPasosService.limpiarDesafio(credencial);
+                credencialRepository.save(credencial);
+                throw new CuentaBloqueadaException(mensajeBloqueo(credencial.getBloqueadaHasta()));
+            }
+            int quedan = DosPasosService.INTENTOS_DESAFIO - credencial.getDesafioIntentos();
+            throw new NoAutenticadoException(quedan > 0 ? "Codigo incorrecto" : DESAFIO_VENCIDO);
+        }
+
+        dosPasosService.limpiarDesafio(credencial);
+        return abrirSesion(credencial, username, cliente, true,
+                resultado == DosPasosService.ResultadoCodigo.RESPALDO ? ResultadoAcceso.DOS_PASOS_RESPALDO
+                        : ResultadoAcceso.EXITOSO);
+    }
+
+    private static final String DESAFIO_VENCIDO =
+            "El inicio de sesion vencio, vuelve a escribir tu usuario y contrasena";
 
     /**
      * POST /auth/password/temporal (publico): quien entro con una contrasena temporal pone la suya.
      * Se vuelve a revisar la temporal (con el mismo conteo de intentos y bloqueo del login), la nueva debe
      * cumplir PoliticaPassword y ser distinta, y al final se abre la sesion como en un login normal.
      */
-    public AuthResponseDTO cambiarPasswordTemporal(PasswordTemporalRequestDTO dto, DatosCliente cliente) {
+    public ResultadoLogin cambiarPasswordTemporal(PasswordTemporalRequestDTO dto, DatosCliente cliente) {
         String username = dto.getUsername().trim();
-        Credencial credencial = comprobarCredenciales(username, dto.getPasswordActual(), cliente);
+        Comprobacion comprobacion = comprobarCredenciales(username, dto.getPasswordActual(), cliente);
+        Credencial credencial = comprobacion.credencial();
         if (!credencial.isDebeCambiarPassword()) {
             throw new ValidacionException("Esta cuenta no tiene una contrasena temporal; cambiala en Mi perfil");
         }
@@ -263,14 +378,16 @@ public class AuthService {
         credencialRepository.save(credencial);
         log.info("{} cambio su contrasena temporal", credencial.getUsername());
         alertaSeguridadService.passwordCambiada(credencial, cliente); // alerta 2
-        return abrirSesion(credencial, username, cliente);
+        // La contrasena ya cambio; si ademas le falta confirmar el correo, primero eso (403)
+        exigirCorreoVerificado(comprobacion, username, cliente);
+        return abrirOPedirCodigo(credencial, username, cliente);
     }
 
     /**
      * Pasos 1 a 3 del login: que exista, que no este bloqueada, que la contrasena coincida (si no, suma un intento)
-     * y que el perfil este ACTIVO. Devuelve la credencial con el rol al dia.
+     * y que el perfil este ACTIVO. Devuelve la credencial con el rol al dia y el perfil de ms-usuarios.
      */
-    private Credencial comprobarCredenciales(String username, String password, DatosCliente cliente) {
+    private Comprobacion comprobarCredenciales(String username, String password, DatosCliente cliente) {
         Optional<Credencial> encontrada = credencialRepository.findByUsernameIgnoreCase(username);
         if (encontrada.isEmpty()) {
             // Mismo 401 que una contrasena mala: no se revela si el username existe
@@ -312,11 +429,19 @@ public class AuthService {
         if (perfil.getTipoUsuario() != null) {
             credencial.setRol(Rol.valueOf(perfil.getTipoUsuario()));
         }
-        return credencial;
+        return new Comprobacion(credencial, perfil);
     }
 
-    /** Paso 4: login correcto. Token nuevo, contador de fallos en 0 e historial. */
-    private AuthResponseDTO abrirSesion(Credencial credencial, String username, DatosCliente cliente) {
+    /** Credencial con la contrasena ya revisada y su perfil de ms-usuarios (para saber si confirmo su correo). */
+    private record Comprobacion(Credencial credencial, UsuarioRemotoResponseDTO perfil) {
+    }
+
+    /**
+     * Paso 4: login correcto. Token nuevo, contador de fallos en 0 e historial.
+     * dosPasos: entro con el codigo de la verificacion en dos pasos (va en el token).
+     */
+    private AuthResponseDTO abrirSesion(Credencial credencial, String username, DatosCliente cliente, boolean dosPasos,
+            ResultadoAcceso resultado) {
         LocalDateTime ahora = LocalDateTime.now();
         // Antes de reemplazar la sesion se revisan las alertas 4 y 5
         // (necesitan saber como estaba la sesion anterior y si este lugar ya era conocido)
@@ -330,8 +455,8 @@ public class AuthService {
         credencial.setIntentosFallidos(0);
         credencial.setBloqueadaHasta(null);
         credencialRepository.save(credencial);
-        accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.EXITOSO, cliente);
-        return respuesta(credencial, jti);
+        accesoService.registrar(credencial.getUsuarioId(), username, resultado, cliente);
+        return respuesta(credencial, jti, dosPasos);
     }
 
     /**
@@ -453,10 +578,16 @@ public class AuthService {
                 .orElseThrow(() -> new NoAutenticadoException("La cuenta de este token ya no existe"));
     }
 
-    private AuthResponseDTO respuesta(Credencial credencial, String jti) {
+    private AuthResponseDTO respuesta(Credencial credencial, String jti, boolean dosPasos) {
         String rol = credencial.getRol().name();
-        String token = jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti);
-        return new AuthResponseDTO(token, "Bearer", jwtService.getExpiracionSegundos(),
+        String token = dosPasos
+                ? jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti, true)
+                : jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti);
+        AuthResponseDTO r = new AuthResponseDTO(token, "Bearer", jwtService.getExpiracionSegundos(),
                 credencial.getUsuarioId(), credencial.getRol());
+        r.setDosPasos(dosPasos);
+        // Su rol lo tiene obligatorio y no lo ha activado: el front lo lleva a Mi perfil para activarlo
+        r.setRequiereActivarDosPasos(dosPasosObligatorio.aplica(rol) && !credencial.isDosPasosActivo());
+        return r;
     }
 }

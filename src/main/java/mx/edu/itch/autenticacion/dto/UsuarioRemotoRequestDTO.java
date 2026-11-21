@@ -18,4 +18,6 @@ public class UsuarioRemotoRequestDTO {
     private String telefono;
     private String fotografiaUrl;
     private String tipoUsuario;
+    /** true: la cuenta nace con el correo verificado (la crea un ADMINISTRADOR); null/false: ms-usuarios manda el codigo. */
+    private Boolean emailVerificado;
 }
