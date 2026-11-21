@@ -51,10 +51,12 @@ jobs:
         run: |
           JWT=$(openssl rand -base64 48)
           API=$(openssl rand -base64 24)
+          DOS=$(openssl rand -base64 48)
           echo "::add-mask::$JWT"
           echo "::add-mask::$API"
           echo "JWT_SECRET=$JWT" >> "$GITHUB_ENV"
           echo "INTERNAL_API_KEY=$API" >> "$GITHUB_ENV"
+          echo "DOS_PASOS_LLAVE=$DOS" >> "$GITHUB_ENV"
 
       - name: Pruebas
         run: |

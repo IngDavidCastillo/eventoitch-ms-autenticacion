@@ -46,6 +46,8 @@ public class LimiteIpFilter extends OncePerRequestFilter {
         this.confiarProxy = confiarProxy;
         this.reglas = List.of(
                 new Regla("login", "/api/v1/auth/login", loginPorMinuto, 60),
+                // El codigo de la verificacion en dos pasos tambien se adivina a lo loco: mismo limite que el login
+                new Regla("dos-pasos", "/api/v1/auth/login/dos-pasos", loginPorMinuto, 60),
                 // Cambiar la contrasena temporal tambien revisa una contrasena: mismo limite que el login
                 new Regla("password-temporal", "/api/v1/auth/password/temporal", loginPorMinuto, 60),
                 // El token del enlace es largo y al azar; esto solo frena a quien lo intente adivinar a lo loco

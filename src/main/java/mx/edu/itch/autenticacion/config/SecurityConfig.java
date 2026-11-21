@@ -15,6 +15,8 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
@@ -32,7 +34,8 @@ import mx.edu.itch.autenticacion.dto.ErrorResponseDTO;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, JwtService jwtService) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, JwtService jwtService, DosPasosObligatorio dosPasos)
+            throws Exception {
         http
             .cors(Customizer.withDefaults()) // usa el CorsConfigurationSource de CorsConfig
             .csrf(AbstractHttpConfigurer::disable)
@@ -42,21 +45,23 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(noAutenticado())
-                .accessDeniedHandler(sinPermiso()))
+                .accessDeniedHandler(sinPermiso(dosPasos)))
             .authorizeHttpRequests(auth -> auth
                 // Publico
                 // Swagger (documentacion de la API): publico; se apaga con SWAGGER_HABILITADO=false
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login", "/api/v1/auth/password/temporal", "/api/v1/auth/password/restablecer").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login", "/api/v1/auth/login/dos-pasos", "/api/v1/auth/password/temporal", "/api/v1/auth/password/restablecer").permitAll()
                 // Crear cuentas de cualquier rol: solo ADMINISTRADOR
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin/registro").hasRole("ADMINISTRADOR")
                 // Restablecer la contrasena de otra cuenta: solo ADMINISTRADOR
                 .requestMatchers(HttpMethod.PUT, "/api/v1/auth/admin/usuarios/*/password").hasRole("ADMINISTRADOR")
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin/usuarios/*/password/enlace").hasRole("ADMINISTRADOR")
+                // Quitar la verificacion en dos pasos a otra cuenta: solo ADMINISTRADOR
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/admin/usuarios/*/dos-pasos").hasRole("ADMINISTRADOR")
                 // logout, validar y password: cualquier autenticado
                 .anyRequest().authenticated())
-            .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(new JwtAuthFilter(jwtService, dosPasos), UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
@@ -88,9 +93,20 @@ public class SecurityConfig {
     }
 
     /** 403: el token es valido pero el rol no tiene acceso. */
-    private AccessDeniedHandler sinPermiso() {
-        return (request, response, ex) ->
+    /**
+     * 403: el token es valido pero el rol no tiene acceso. Si es un rol con 2FA obligatorio que entro sin el codigo,
+     * se dice que falta activarlo (DOS_PASOS_REQUERIDO), para que el front lo lleve a Mi perfil.
+     */
+    private AccessDeniedHandler sinPermiso(DosPasosObligatorio dosPasos) {
+        return (request, response, ex) -> {
+            Authentication quien = SecurityContextHolder.getContext().getAuthentication();
+            if (quien != null && quien.getPrincipal() instanceof UsuarioAutenticado u
+                    && dosPasos.pendiente(u.rol(), u.dosPasos())) {
+                escribirError(request, response, 403, "DOS_PASOS_REQUERIDO", DosPasosObligatorio.MENSAJE);
+                return;
+            }
             escribirError(request, response, 403, "SIN_PERMISO", "Tu rol no tiene acceso a esta accion");
+        };
     }
 
     private static void escribirError(HttpServletRequest request, HttpServletResponse response,
