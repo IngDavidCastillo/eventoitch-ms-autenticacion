@@ -19,5 +19,7 @@ public enum ResultadoAcceso {
     /** La contrasena era correcta pero el codigo de la verificacion en dos pasos no. */
     DOS_PASOS_INCORRECTO,
     /** Entro con un codigo de respaldo (en lugar del de la app): vale la pena que lo sepa. */
-    DOS_PASOS_RESPALDO
+    DOS_PASOS_RESPALDO,
+    /** Entro con una llave de acceso (passkey), sin contrasena. */
+    LLAVE_ACCESO
 }
