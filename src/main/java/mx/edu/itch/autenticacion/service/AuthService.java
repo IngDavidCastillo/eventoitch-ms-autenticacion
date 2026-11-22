@@ -45,6 +45,7 @@ import mx.edu.itch.autenticacion.exception.SinPermisoException;
 import mx.edu.itch.autenticacion.exception.ValidacionException;
 import mx.edu.itch.autenticacion.mapper.RegistroMapper;
 import mx.edu.itch.autenticacion.repository.CredencialRepository;
+import mx.edu.itch.autenticacion.repository.LlaveAccesoRepository;
 
 /**
  * Registro, login, logout, validacion de token y cambio de contrasena (contrato, seccion 8).
@@ -89,6 +90,7 @@ public class AuthService {
     private final NotificacionClient notificacionClient;
     private final DosPasosService dosPasosService;
     private final DosPasosObligatorio dosPasosObligatorio;
+    private final LlaveAccesoRepository llaveAccesoRepository;
 
     /** URL publica del front, para el enlace del correo de cuenta nueva (FRONT_URL). */
     @Value("${front.url:http://localhost:5173}")
@@ -354,6 +356,22 @@ public class AuthService {
                         : ResultadoAcceso.EXITOSO);
     }
 
+    /**
+     * POST /auth/login/llave (lo llama LlaveAccesoService cuando la firma de la llave ya es valida).
+     * Sin contrasena, pero con las mismas reglas: cuenta bloqueada (429), perfil ACTIVO (403) y correo confirmado.
+     * Una llave de acceso cuenta como verificacion en dos pasos (dosPasos=true en el token).
+     */
+    public AuthResponseDTO entrarConLlave(Credencial credencial, DatosCliente cliente) {
+        String username = credencial.getUsername();
+        if (credencial.getBloqueadaHasta() != null && credencial.getBloqueadaHasta().isAfter(LocalDateTime.now())) {
+            accesoService.registrar(credencial.getUsuarioId(), username, ResultadoAcceso.CUENTA_BLOQUEADA, cliente);
+            throw new CuentaBloqueadaException(mensajeBloqueo(credencial.getBloqueadaHasta()));
+        }
+        Comprobacion comprobacion = revisarPerfil(credencial, username, cliente);
+        exigirCorreoVerificado(comprobacion, username, cliente);
+        return abrirSesion(credencial, username, cliente, true, ResultadoAcceso.LLAVE_ACCESO);
+    }
+
     private static final String DESAFIO_VENCIDO =
             "El inicio de sesion vencio, vuelve a escribir tu usuario y contrasena";
 
@@ -413,7 +431,14 @@ public class AuthService {
             throw new NoAutenticadoException(CREDENCIALES_INCORRECTAS);
         }
 
-        // 3. Un usuario INACTIVO en ms-usuarios no puede entrar (403)
+        return revisarPerfil(credencial, username, cliente);
+    }
+
+    /**
+     * Paso 3 del login (tambien con llave de acceso): un usuario INACTIVO en ms-usuarios no puede entrar (403)
+     * y el rol se toma del perfil por si un administrador lo cambio.
+     */
+    private Comprobacion revisarPerfil(Credencial credencial, String username, DatosCliente cliente) {
         UsuarioRemotoResponseDTO perfil;
         try {
             perfil = usuariosClient.buscarPorId(credencial.getUsuarioId());
@@ -587,7 +612,9 @@ public class AuthService {
                 credencial.getUsuarioId(), credencial.getRol());
         r.setDosPasos(dosPasos);
         // Su rol lo tiene obligatorio y no lo ha activado: el front lo lleva a Mi perfil para activarlo
-        r.setRequiereActivarDosPasos(dosPasosObligatorio.aplica(rol) && !credencial.isDosPasosActivo());
+        // (una llave de acceso tambien cuenta como segundo paso)
+        r.setRequiereActivarDosPasos(dosPasosObligatorio.aplica(rol) && !credencial.isDosPasosActivo()
+                && llaveAccesoRepository.countByUsuarioId(credencial.getUsuarioId()) == 0);
         return r;
     }
 }

@@ -28,6 +28,7 @@ import mx.edu.itch.autenticacion.dto.CodigosRespaldoDTO;
 import mx.edu.itch.autenticacion.dto.DesactivarDosPasosRequestDTO;
 import mx.edu.itch.autenticacion.dto.DosPasosEstadoDTO;
 import mx.edu.itch.autenticacion.dto.DosPasosInicioDTO;
+import mx.edu.itch.autenticacion.dto.LlaveAccesoDTOs;
 import mx.edu.itch.autenticacion.dto.LoginDosPasosRequestDTO;
 import mx.edu.itch.autenticacion.dto.LoginRequestDTO;
 import mx.edu.itch.autenticacion.dto.PasswordTemporalRequestDTO;
@@ -39,6 +40,7 @@ import mx.edu.itch.autenticacion.dto.ValidarResponseDTO;
 import mx.edu.itch.autenticacion.service.AccesoService;
 import mx.edu.itch.autenticacion.service.AuthService;
 import mx.edu.itch.autenticacion.service.DosPasosService;
+import mx.edu.itch.autenticacion.service.LlaveAccesoService;
 import mx.edu.itch.autenticacion.service.EnlaceRestablecerService;
 
 /**
@@ -54,6 +56,7 @@ public class AuthController {
     private final AccesoService accesoService;
     private final EnlaceRestablecerService enlaceRestablecerService;
     private final DosPasosService dosPasosService;
+    private final LlaveAccesoService llaveAccesoService;
 
     /** Publico: solo ESTUDIANTE o INVITADO. */
     @PostMapping("/registro")
@@ -89,6 +92,53 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(resultado.dosPasos());
         }
         return ResponseEntity.ok(resultado.sesion());
+    }
+
+    // ---------- Llaves de acceso (passkeys / WebAuthn, contrato seccion 8) ----------
+
+    /** Publico: opciones para que el navegador firme con una llave guardada (sin escribir usuario ni contrasena). */
+    @PostMapping("/login/llave/opciones")
+    public LlaveAccesoDTOs.OpcionesResponseDTO opcionesLoginLlave() {
+        return llaveAccesoService.opcionesParaEntrar();
+    }
+
+    /** Publico: entrar con la llave. Cuenta como verificacion en dos pasos (dosPasos=true). */
+    @PostMapping("/login/llave")
+    public AuthResponseDTO loginLlave(@Valid @RequestBody LlaveAccesoDTOs.LoginLlaveRequestDTO dto,
+            HttpServletRequest request) {
+        return llaveAccesoService.entrar(dto, DatosCliente.de(request));
+    }
+
+    /** Mis llaves de acceso (Mi perfil > Seguridad). */
+    @GetMapping("/llaves")
+    public List<LlaveAccesoDTOs.LlaveAccesoResponseDTO> misLlaves(
+            @AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        return llaveAccesoService.listar(solicitante);
+    }
+
+    /** Con la contrasena correcta, opciones para que el navegador cree una llave nueva. */
+    @PostMapping("/llaves/opciones")
+    public LlaveAccesoDTOs.OpcionesResponseDTO opcionesNuevaLlave(
+            @AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @Valid @RequestBody LlaveAccesoDTOs.CrearOpcionesRequestDTO dto) {
+        return llaveAccesoService.opcionesParaCrear(solicitante, dto.password());
+    }
+
+    /** Guarda la llave que creo el navegador. 201. */
+    @PostMapping("/llaves")
+    public ResponseEntity<LlaveAccesoDTOs.LlaveAccesoResponseDTO> crearLlave(
+            @AuthenticationPrincipal UsuarioAutenticado solicitante,
+            @Valid @RequestBody LlaveAccesoDTOs.CrearLlaveRequestDTO dto, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(llaveAccesoService.crear(solicitante, dto, DatosCliente.de(request)));
+    }
+
+    /** Borra una de mis llaves. 204; 404 si no es mia. */
+    @DeleteMapping("/llaves/{id}")
+    public ResponseEntity<Void> borrarLlave(@PathVariable Long id,
+            @AuthenticationPrincipal UsuarioAutenticado solicitante, HttpServletRequest request) {
+        llaveAccesoService.borrar(solicitante, id, DatosCliente.de(request));
+        return ResponseEntity.noContent().build();
     }
 
     /** Publico: segundo paso del login con el desafio y el codigo de la app (o uno de respaldo). */

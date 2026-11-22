@@ -73,6 +73,8 @@ class AuthServiceLoginTest {
     DosPasosService dosPasosService;
     @Mock
     mx.edu.itch.autenticacion.config.DosPasosObligatorio dosPasosObligatorio;
+    @Mock
+    mx.edu.itch.autenticacion.repository.LlaveAccesoRepository llaveAccesoRepository;
 
     @InjectMocks
     AuthService authService;
@@ -544,5 +546,58 @@ class AuthServiceLoginTest {
 
         assertThat(r.getRequiereActivarDosPasos()).isTrue();
         assertThat(r.getDosPasos()).isFalse();
+    }
+    // ---------- Entrar con llave de acceso (contrato, seccion 8) ----------
+
+    private void perfilDeAna(String estado) {
+        UsuarioRemotoResponseDTO perfil = new UsuarioRemotoResponseDTO();
+        perfil.setId(15L);
+        perfil.setEstado(estado);
+        perfil.setTipoUsuario("ESTUDIANTE");
+        perfil.setEmailVerificado(true);
+        when(usuariosClient.buscarPorId(15L)).thenReturn(perfil);
+    }
+
+    @Test
+    void conLlaveEntraSinContrasenaYElTokenDiceDosPasos() {
+        perfilDeAna("ACTIVO");
+        when(jwtService.nuevoJti()).thenReturn("jti-llave");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-llave", true)).thenReturn("token-llave");
+
+        AuthResponseDTO r = authService.entrarConLlave(credencial, cliente);
+
+        assertThat(r.getToken()).isEqualTo("token-llave");
+        assertThat(r.getDosPasos()).isTrue();
+        verify(accesoService).registrar(15L, "20520123", ResultadoAcceso.LLAVE_ACCESO, cliente);
+    }
+
+    @Test
+    void conLlaveTambienRespetaElBloqueo() {
+        credencial.setBloqueadaHasta(LocalDateTime.now().plusMinutes(10));
+
+        assertThatThrownBy(() -> authService.entrarConLlave(credencial, cliente))
+                .isInstanceOf(CuentaBloqueadaException.class);
+        verify(jwtService, never()).nuevoJti();
+    }
+
+    @Test
+    void conLlaveUnaCuentaInactivaNoEntra() {
+        perfilDeAna("INACTIVO");
+
+        assertThatThrownBy(() -> authService.entrarConLlave(credencial, cliente))
+                .isInstanceOf(mx.edu.itch.autenticacion.exception.SinPermisoException.class);
+    }
+
+    @Test
+    void conUnaLlaveYaNoLePideActivarElDosPasos() {
+        anaConCorreo(true);
+        when(dosPasosObligatorio.aplica("ESTUDIANTE")).thenReturn(true);
+        when(llaveAccesoRepository.countByUsuarioId(15L)).thenReturn(1L);
+        when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
+        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+
+        AuthResponseDTO r = authService.login(login("buena"), cliente).sesion();
+
+        assertThat(r.getRequiereActivarDosPasos()).isFalse();
     }
 }
