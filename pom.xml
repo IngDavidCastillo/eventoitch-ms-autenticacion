@@ -83,6 +83,12 @@
 			<version>0.12.6</version>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- Llaves de acceso (passkeys / WebAuthn): verifica las firmas del navegador. Contrato, seccion 8 -->
+		<dependency>
+			<groupId>com.yubico</groupId>
+			<artifactId>webauthn-server-core</artifactId>
+			<version>2.10.1</version>
+		</dependency>
 		<!-- Swagger: pagina /swagger-ui.html con todas las rutas y DTOs (springdoc-openapi para Spring Boot 4) -->
 		<dependency>
 			<groupId>org.springdoc</groupId>
