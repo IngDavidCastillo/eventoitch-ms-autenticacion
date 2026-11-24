@@ -94,7 +94,7 @@ Cuando un ADMINISTRADOR restablece la contraseña de otra cuenta, queda marcada 
 
 ### Alertas de seguridad por correo
 
-Se mandan a `ms-notificaciones` (buscado en Eureka) con `POST /api/notificaciones`. Van en segundo plano: si `ms-notificaciones` no responde, el login no falla, solo queda en el log.
+Se mandan a `ms-notificaciones` (buscado en Eureka) con `POST /api/v1/notificaciones`. Van en segundo plano: si `ms-notificaciones` no responde, el login no falla, solo queda en el log.
 
 | Alerta | Cuándo |
 | --- | --- |
