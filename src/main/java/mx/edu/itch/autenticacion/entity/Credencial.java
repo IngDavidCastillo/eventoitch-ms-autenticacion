@@ -87,6 +87,10 @@ public class Credencial {
     private LocalDateTime restablecerExpira;
 
     /** Verificacion en dos pasos (TOTP) encendida. DEFAULT 0: las cuentas que ya existen quedan sin 2FA. */
+    /** true si la cuenta es el SUPER ADMINISTRADOR. Se sincroniza con ms-usuarios en cada login. */
+    @Column(name = "super_administrador", nullable = false, columnDefinition = "BIT(1) NOT NULL DEFAULT 0")
+    private boolean superAdministrador;
+
     @Column(name = "dos_pasos_activo", nullable = false, columnDefinition = "BIT(1) NOT NULL DEFAULT 0")
     private boolean dosPasosActivo;
 
