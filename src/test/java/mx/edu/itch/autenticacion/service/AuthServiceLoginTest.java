@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -37,6 +38,7 @@ import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
 import mx.edu.itch.autenticacion.entity.ResultadoAcceso;
 import mx.edu.itch.autenticacion.entity.Rol;
+import mx.edu.itch.autenticacion.exception.SinPermisoException;
 import mx.edu.itch.autenticacion.exception.CuentaBloqueadaException;
 import mx.edu.itch.autenticacion.exception.NoAutenticadoException;
 import mx.edu.itch.autenticacion.mapper.RegistroMapper;
@@ -209,7 +211,7 @@ class AuthServiceLoginTest {
         when(passwordEncoder.matches("MiPropia2026", "hash")).thenReturn(false);
         when(passwordEncoder.encode("MiPropia2026")).thenReturn("hash-propio");
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         AuthResponseDTO respuesta = authService.cambiarPasswordTemporal(cambio("Temporal2026", "MiPropia2026"), cliente).sesion();
 
@@ -260,6 +262,30 @@ class AuthServiceLoginTest {
         when(credencialRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(passwordEncoder.encode(anyString())).thenReturn("hash-temporal");
         return dto;
+    }
+
+    @Test
+    void unAdministradorNormalNoPuedeCrearOtroAdministrador() {
+        var dto = new mx.edu.itch.autenticacion.dto.RegistroRequestDTO();
+        dto.setTipoUsuario(Rol.ADMINISTRADOR);
+        dto.setPassword("MiClave2026");
+        // Admin normal (superAdmin=false): no puede crear administradores
+        assertThatThrownBy(() -> authService.registrarPorAdministrador(dto,
+                new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null)))
+                .isInstanceOf(SinPermisoException.class)
+                .hasMessageContaining("super administrador");
+        verify(usuariosClient, never()).crear(any());
+    }
+
+    @Test
+    void elSuperAdministradorSiPuedeCrearAdministrador() {
+        var dto = prepararRegistroPorAdmin("MiClave2026");
+        dto.setTipoUsuario(Rol.ADMINISTRADOR);
+        // Super administrador (6o argumento = true): si puede
+        AuthResponseDTO r = authService.registrarPorAdministrador(dto,
+                new UsuarioAutenticado(5L, "ADMIN", "ADMINISTRADOR", null, false, true));
+        assertThat(r.getUsuarioId()).isEqualTo(20L);
+        verify(usuariosClient).crear(any());
     }
 
     @Test
@@ -355,7 +381,7 @@ class AuthServiceLoginTest {
         when(passwordEncoder.matches("buena", "hash")).thenReturn(true);
         when(usuariosClient.buscarPorId(15L)).thenReturn(perfil);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         AuthResponseDTO respuesta = authService.login(login("buena"), cliente).sesion();
 
@@ -397,7 +423,7 @@ class AuthServiceLoginTest {
         ReflectionTestUtils.setField(authService, "emailObligatorio", false);
         anaConCorreo(false);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
     }
@@ -406,7 +432,7 @@ class AuthServiceLoginTest {
     void siMsUsuariosNoMandaElCampoSeTomaComoVerificado() {
         anaConCorreo(null); // ms-usuarios todavia sin la verificacion
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         assertThat(authService.login(login("buena"), cliente).sesion().getToken()).isEqualTo("token");
     }
@@ -488,7 +514,7 @@ class AuthServiceLoginTest {
         var dto = segundoPaso("123456");
         when(dosPasosService.revisarCodigo(credencial, "123456")).thenReturn(DosPasosService.ResultadoCodigo.APP);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo", true)).thenReturn("token-2fa");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(true), anyBoolean())).thenReturn("token-2fa");
 
         AuthResponseDTO r = authService.loginDosPasos(dto, cliente);
 
@@ -503,7 +529,7 @@ class AuthServiceLoginTest {
         var dto = segundoPaso("ABCDE-FGHJK");
         when(dosPasosService.revisarCodigo(credencial, "ABCDE-FGHJK")).thenReturn(DosPasosService.ResultadoCodigo.RESPALDO);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo", true)).thenReturn("token-2fa");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(true), anyBoolean())).thenReturn("token-2fa");
 
         authService.loginDosPasos(dto, cliente);
 
@@ -540,7 +566,7 @@ class AuthServiceLoginTest {
         anaConCorreo(true);
         when(dosPasosObligatorio.aplica("ESTUDIANTE")).thenReturn(true);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         AuthResponseDTO r = authService.login(login("buena"), cliente).sesion();
 
@@ -562,7 +588,7 @@ class AuthServiceLoginTest {
     void conLlaveEntraSinContrasenaYElTokenDiceDosPasos() {
         perfilDeAna("ACTIVO");
         when(jwtService.nuevoJti()).thenReturn("jti-llave");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-llave", true)).thenReturn("token-llave");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-llave"), eq(true), anyBoolean())).thenReturn("token-llave");
 
         AuthResponseDTO r = authService.entrarConLlave(credencial, cliente);
 
@@ -594,7 +620,7 @@ class AuthServiceLoginTest {
         when(dosPasosObligatorio.aplica("ESTUDIANTE")).thenReturn(true);
         when(llaveAccesoRepository.countByUsuarioId(15L)).thenReturn(1L);
         when(jwtService.nuevoJti()).thenReturn("jti-nuevo");
-        when(jwtService.generar("20520123", 15L, "ESTUDIANTE", "jti-nuevo")).thenReturn("token");
+        when(jwtService.generar(eq("20520123"), eq(15L), eq("ESTUDIANTE"), eq("jti-nuevo"), eq(false), anyBoolean())).thenReturn("token");
 
         AuthResponseDTO r = authService.login(login("buena"), cliente).sesion();
 

@@ -7,8 +7,11 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.dto.RegistroRequestDTO;
+import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 import mx.edu.itch.autenticacion.entity.Rol;
 import mx.edu.itch.autenticacion.repository.CredencialRepository;
 import mx.edu.itch.autenticacion.service.AuthService;
@@ -53,10 +56,18 @@ public class AdministradorInicial implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            boolean hayAdmin = usuariosClient.listarActivosPorTipo(Rol.ADMINISTRADOR.name()).stream()
-                    .anyMatch(perfil -> credencialRepository.findByUsuarioId(perfil.getId()).isPresent());
-            if (hayAdmin) {
-                log.info("Administrador inicial: ya existe un ADMINISTRADOR activo, no se crea otro");
+            var administradores = usuariosClient.listarActivosPorTipo(Rol.ADMINISTRADOR.name()).stream()
+                    .filter(perfil -> credencialRepository.findByUsuarioId(perfil.getId()).isPresent())
+                    .toList();
+            if (!administradores.isEmpty()) {
+                // Ya hay administradores: si ninguno es SUPER ADMINISTRADOR, se designa al de arranque (ADMIN_RFC)
+                boolean haySuper = administradores.stream()
+                        .anyMatch(perfil -> Boolean.TRUE.equals(perfil.getSuperAdministrador()));
+                if (!haySuper) {
+                    designarSuperAdministrador(administradores);
+                } else {
+                    log.info("Administrador inicial: ya existe un SUPER ADMINISTRADOR, no se toca nada");
+                }
                 return;
             }
             if (password == null || password.isBlank()) {
@@ -71,12 +82,37 @@ public class AdministradorInicial implements ApplicationRunner {
             dto.setApellidos(apellidos);
             dto.setPassword(password);
             dto.setTipoUsuario(Rol.ADMINISTRADOR);
-            // Lo crea el sistema al arrancar (no hay un administrador que lo pida): solicitante null
-            authService.registrarPorAdministrador(dto, null);
-            log.info("Administrador inicial: se creo el ADMINISTRADOR con username {}", rfc.toUpperCase());
+            // Lo crea el sistema al arrancar (no hay un administrador que lo pida): solicitante null, comoSuper=true
+            authService.registrarPorAdministrador(dto, null, true);
+            log.info("Administrador inicial: se creo el SUPER ADMINISTRADOR con username {}", rfc.toUpperCase());
         } catch (RuntimeException e) {
             log.warn("Administrador inicial: no se pudo revisar o crear ({}); se reintenta en el siguiente arranque",
                     e.getMessage());
         }
+    }
+
+    /**
+     * Ya hay administradores pero ninguno es SUPER ADMINISTRADOR: se designa al administrador de arranque
+     * (el del username ADMIN_RFC). Asi un sistema que ya tenia administradores de antes consigue su super.
+     */
+    private void designarSuperAdministrador(List<UsuarioRemotoResponseDTO> administradores) {
+        String username = rfc == null ? null : rfc.toUpperCase();
+        var elegido = administradores.stream()
+                .filter(perfil -> credencialRepository.findByUsuarioId(perfil.getId())
+                        .filter(c -> c.getUsername().equalsIgnoreCase(username)).isPresent())
+                .findFirst();
+        if (elegido.isEmpty()) {
+            log.warn("Administrador inicial: hay administradores pero ninguno con username {}; "
+                    + "no se designo un SUPER ADMINISTRADOR. Ajusta ADMIN_RFC al de tu administrador principal.",
+                    username);
+            return;
+        }
+        Long id = elegido.get().getId();
+        usuariosClient.marcarSuperAdministrador(id);
+        credencialRepository.findByUsuarioId(id).ifPresent(c -> {
+            c.setSuperAdministrador(true);
+            credencialRepository.save(c);
+        });
+        log.info("Administrador inicial: se designo SUPER ADMINISTRADOR al administrador {} (usuarioId {})", username, id);
     }
 }

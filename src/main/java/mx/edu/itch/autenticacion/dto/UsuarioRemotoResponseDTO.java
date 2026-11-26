@@ -22,6 +22,9 @@ public class UsuarioRemotoResponseDTO {
     private String estado;
     /** false: no ha confirmado su correo y no puede iniciar sesion. null (ms-usuarios viejo) = se toma como verificado. */
     private Boolean emailVerificado;
+
+    /** true si el perfil es el SUPER ADMINISTRADOR (ms-usuarios). */
+    private Boolean superAdministrador;
     /** Solo al crear: si ms-usuarios mando o no el correo de bienvenida. */
     private String avisoCorreo;
 }

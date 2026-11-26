@@ -189,6 +189,9 @@ public class DosPasosService {
         Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("El usuario " + usuarioId
                         + " no tiene cuenta para iniciar sesion"));
+        if (credencial.isSuperAdministrador() && !admin.esSuperAdministrador()) {
+            throw new SinPermisoException("Solo el super administrador puede quitar la verificacion en dos pasos del super administrador");
+        }
         if (!credencial.isDosPasosActivo()) {
             throw new ConflictoException("Esa cuenta no tiene la verificacion en dos pasos activa");
         }
