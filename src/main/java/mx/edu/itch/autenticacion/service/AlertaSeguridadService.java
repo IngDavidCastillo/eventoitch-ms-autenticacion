@@ -43,7 +43,7 @@ public class AlertaSeguridadService {
     private final UsuariosClient usuariosClient;
 
     /** Para la alerta 5: una sesion usada en estas horas se considera "abierta" (dura lo mismo que el JWT). */
-    @Value("${jwt.expiracion-segundos:28800}")
+    @Value("${jwt.expiracion-segundos:3600}")
     private long expiracionSegundos;
 
     /** Alerta 1: la cuenta se acaba de bloquear por intentos fallidos. */

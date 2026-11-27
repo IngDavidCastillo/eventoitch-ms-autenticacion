@@ -17,7 +17,7 @@ import io.jsonwebtoken.security.Keys;
 import lombok.Getter;
 
 /**
- * Crea y valida los JWT de EventoITCH (contrato, seccion 5): HS256, 8 horas,
+ * Crea y valida los JWT de EventoITCH (contrato, seccion 5): HS256, 1 hora,
  * claims sub, usuarioId, rol, iat, exp, mas jti para poder cerrar la sesion.
  */
 @Component
@@ -29,7 +29,7 @@ public class JwtService {
     private final long expiracionSegundos;
 
     public JwtService(@Value("${jwt.secret}") String secreto,
-            @Value("${jwt.expiracion-segundos:28800}") long expiracionSegundos) {
+            @Value("${jwt.expiracion-segundos:3600}") long expiracionSegundos) {
         if (secreto == null || secreto.length() < 32) {
             throw new IllegalStateException("JWT_SECRET debe tener al menos 32 caracteres");
         }
