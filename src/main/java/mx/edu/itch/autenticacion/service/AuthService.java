@@ -70,7 +70,7 @@ public class AuthService {
     private final JwtService jwtService;
 
     /** Minutos sin usar el token para que la sesion se cierre sola (JWT_INACTIVIDAD_MINUTOS). */
-    @Value("${jwt.inactividad-minutos:15}")
+    @Value("${jwt.inactividad-minutos:60}")
     private long inactividadMinutos;
 
     /** Contrasenas incorrectas seguidas antes de bloquear (SEGURIDAD_INTENTOS_MAXIMOS). */
