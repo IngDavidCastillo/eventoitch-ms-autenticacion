@@ -95,6 +95,20 @@ public class UsuariosClient {
         }
     }
 
+    /** PATCH /api/v1/usuarios/{id}/super-administrador: designa al SUPER ADMINISTRADOR (al arrancar). */
+    public void marcarSuperAdministrador(Long id) {
+        try {
+            restClient.patch()
+                    .uri("/api/v1/usuarios/{id}/super-administrador", id)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            throw traducirError(e);
+        } catch (RestClientException e) {
+            throw new ServicioNoDisponibleException(NO_RESPONDE, e);
+        }
+    }
+
     /**
      * DELETE /api/v1/usuarios/{id}: deja el perfil INACTIVO (borrado logico).
      * Compensacion cuando falla guardar la credencial (paso 4 del registro).

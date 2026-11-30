@@ -17,7 +17,7 @@ import io.jsonwebtoken.security.Keys;
 import lombok.Getter;
 
 /**
- * Crea y valida los JWT de EventoITCH (contrato, seccion 5): HS256, 8 horas,
+ * Crea y valida los JWT de EventoITCH (contrato, seccion 5): HS256, 1 hora,
  * claims sub, usuarioId, rol, iat, exp, mas jti para poder cerrar la sesion.
  */
 @Component
@@ -29,7 +29,7 @@ public class JwtService {
     private final long expiracionSegundos;
 
     public JwtService(@Value("${jwt.secret}") String secreto,
-            @Value("${jwt.expiracion-segundos:28800}") long expiracionSegundos) {
+            @Value("${jwt.expiracion-segundos:3600}") long expiracionSegundos) {
         if (secreto == null || secreto.length() < 32) {
             throw new IllegalStateException("JWT_SECRET debe tener al menos 32 caracteres");
         }
@@ -48,6 +48,12 @@ public class JwtService {
 
     /** dosPasos: la sesion entro con el codigo de la verificacion en dos pasos (claim "dosPasos", seccion 5). */
     public String generar(String username, Long usuarioId, String rol, String jti, boolean dosPasos) {
+        return generar(username, usuarioId, rol, jti, dosPasos, false);
+    }
+
+    /** superAdmin: la cuenta es el SUPER ADMINISTRADOR (claim "superAdmin", 26-nov-2026). */
+    public String generar(String username, Long usuarioId, String rol, String jti, boolean dosPasos,
+            boolean superAdmin) {
         long ahora = System.currentTimeMillis();
         return Jwts.builder()
                 .id(jti)
@@ -55,6 +61,7 @@ public class JwtService {
                 .claim("usuarioId", usuarioId)
                 .claim("rol", rol)
                 .claim("dosPasos", dosPasos)
+                .claim("superAdmin", superAdmin)
                 .issuedAt(new Date(ahora))
                 .expiration(new Date(ahora + expiracionSegundos * 1000))
                 .signWith(llave, Jwts.SIG.HS256)
@@ -82,6 +89,7 @@ public class JwtService {
         }
         // Los tokens de antes no traen el claim: cuentan como sin verificacion en dos pasos
         boolean dosPasos = Boolean.TRUE.equals(claims.get("dosPasos", Boolean.class));
-        return new UsuarioAutenticado(usuarioId.longValue(), username, rol, claims.getId(), dosPasos);
+        boolean superAdmin = Boolean.TRUE.equals(claims.get("superAdmin", Boolean.class));
+        return new UsuarioAutenticado(usuarioId.longValue(), username, rol, claims.getId(), dosPasos, superAdmin);
     }
 }

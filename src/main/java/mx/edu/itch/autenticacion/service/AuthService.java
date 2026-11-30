@@ -70,7 +70,7 @@ public class AuthService {
     private final JwtService jwtService;
 
     /** Minutos sin usar el token para que la sesion se cierre sola (JWT_INACTIVIDAD_MINUTOS). */
-    @Value("${jwt.inactividad-minutos:15}")
+    @Value("${jwt.inactividad-minutos:60}")
     private long inactividadMinutos;
 
     /** Contrasenas incorrectas seguidas antes de bloquear (SEGURIDAD_INTENTOS_MAXIMOS). */
@@ -110,7 +110,7 @@ public class AuthService {
             throw new ValidacionException("Hay datos faltantes o con formato incorrecto",
                     List.of("password: es obligatoria"));
         }
-        AuthResponseDTO respuesta = registrar(dto, false);
+        AuthResponseDTO respuesta = registrar(dto, false, false);
         if (Boolean.TRUE.equals(respuesta.getRequiereVerificarEmail())) {
             return respuesta; // sin sesion hasta que confirme su correo con el codigo
         }
@@ -127,11 +127,22 @@ public class AuthService {
      * si el correo no sale, la respuesta trae passwordTemporal para que el administrador se la de en persona.
      */
     public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto, UsuarioAutenticado solicitante) {
+        return registrarPorAdministrador(dto, solicitante, false);
+    }
+
+    /** comoSuper=true solo lo usa el arranque (AdministradorInicial) para crear el SUPER ADMINISTRADOR. */
+    public AuthResponseDTO registrarPorAdministrador(RegistroRequestDTO dto, UsuarioAutenticado solicitante,
+            boolean comoSuper) {
+        // Crear administradores es solo del SUPER ADMINISTRADOR (o el sistema al arrancar)
+        if (dto.getTipoUsuario() == Rol.ADMINISTRADOR && !comoSuper
+                && (solicitante == null || !solicitante.esSuperAdministrador())) {
+            throw new SinPermisoException("Solo el super administrador puede crear administradores");
+        }
         boolean generada = dto.getPassword() == null || dto.getPassword().isBlank();
         if (generada) {
             dto.setPassword(generadorPassword.generar());
         }
-        AuthResponseDTO respuesta = registrar(dto, true);
+        AuthResponseDTO respuesta = registrar(dto, true, comoSuper);
         String username = registroMapper.calcularUsername(dto);
         if (dto.getTipoUsuario() == Rol.ADMINISTRADOR) {
             // Alerta 6: avisar a los demas administradores
@@ -162,7 +173,7 @@ public class AuthService {
      * Flujo de registro paso a paso (contrato, seccion 8). porAdministrador: la contrasena queda como temporal
      * y no se abre sesion para la cuenta nueva (sin token).
      */
-    private AuthResponseDTO registrar(RegistroRequestDTO dto, boolean porAdministrador) {
+    private AuthResponseDTO registrar(RegistroRequestDTO dto, boolean porAdministrador, boolean comoSuper) {
         // 1. Calcular el username y revisar que no exista
         String username = registroMapper.calcularUsername(dto);
         if (username == null) {
@@ -187,6 +198,7 @@ public class AuthService {
         //    registro publico quedan sin verificar y ms-usuarios les manda el codigo de 6 digitos.
         UsuarioRemotoRequestDTO remoto = registroMapper.toUsuarioRemoto(dto);
         remoto.setEmailVerificado(porAdministrador ? Boolean.TRUE : null);
+        remoto.setSuperAdministrador(comoSuper ? Boolean.TRUE : null);
         UsuarioRemotoResponseDTO perfil = usuariosClient.crear(remoto);
         boolean sinSesion = porAdministrador || debeVerificar(perfil);
 
@@ -204,6 +216,7 @@ public class AuthService {
         credencial.setUltimaActividad(credencial.getUltimoAcceso());
         credencial.setTokenActivo(sinSesion ? null : jti);
         credencial.setDebeCambiarPassword(porAdministrador);
+        credencial.setSuperAdministrador(Boolean.TRUE.equals(perfil.getSuperAdministrador()));
         try {
             credencial = credencialRepository.saveAndFlush(credencial);
         } catch (RuntimeException e) {
@@ -454,6 +467,8 @@ public class AuthService {
         if (perfil.getTipoUsuario() != null) {
             credencial.setRol(Rol.valueOf(perfil.getTipoUsuario()));
         }
+        // Se sincroniza el SUPER ADMINISTRADOR con ms-usuarios por si cambio
+        credencial.setSuperAdministrador(Boolean.TRUE.equals(perfil.getSuperAdministrador()));
         return new Comprobacion(credencial, perfil);
     }
 
@@ -586,6 +601,9 @@ public class AuthService {
             DatosCliente cliente) {
         Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("El usuario " + usuarioId + " no tiene cuenta para iniciar sesion"));
+        if (credencial.isSuperAdministrador() && !solicitante.esSuperAdministrador()) {
+            throw new SinPermisoException("Solo el super administrador puede restablecer la contrasena del super administrador");
+        }
         politicaPassword.validar(dto.getPasswordNueva(), credencial.getUsername());
         credencial.setPasswordHash(passwordEncoder.encode(dto.getPasswordNueva()));
         credencial.setTokenActivo(null);
@@ -605,9 +623,8 @@ public class AuthService {
 
     private AuthResponseDTO respuesta(Credencial credencial, String jti, boolean dosPasos) {
         String rol = credencial.getRol().name();
-        String token = dosPasos
-                ? jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti, true)
-                : jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti);
+        String token = jwtService.generar(credencial.getUsername(), credencial.getUsuarioId(), rol, jti, dosPasos,
+                credencial.isSuperAdministrador());
         AuthResponseDTO r = new AuthResponseDTO(token, "Bearer", jwtService.getExpiracionSegundos(),
                 credencial.getUsuarioId(), credencial.getRol());
         r.setDosPasos(dosPasos);

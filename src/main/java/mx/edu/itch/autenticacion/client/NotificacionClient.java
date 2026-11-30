@@ -87,7 +87,7 @@ public class NotificacionClient {
                     SERVICIO);
             return false;
         }
-        URI url = destino.get().getUri().resolve("/api/notificaciones");
+        URI url = destino.get().getUri().resolve("/api/v1/notificaciones");
         try {
             restClient.post()
                     .uri(url)

@@ -138,7 +138,7 @@
 									"pm.collectionVariables.set(\"tokenEstudiante\", r.token);",
 									"pm.collectionVariables.set(\"usuarioId\", r.usuarioId);",
 									"pm.test(\"Rol ESTUDIANTE y Bearer\", () => { pm.expect(r.rol).to.eql(\"ESTUDIANTE\"); pm.expect(r.tipo).to.eql(\"Bearer\"); });",
-									"pm.test(\"Dura 8 horas\", () => pm.expect(r.expiraEnSegundos).to.eql(28800));"
+									"pm.test(\"Dura 1 hora\", () => pm.expect(r.expiraEnSegundos).to.eql(3600));"
 								]
 							}
 						}

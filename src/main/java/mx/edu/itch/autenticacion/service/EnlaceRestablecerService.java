@@ -21,6 +21,7 @@ import mx.edu.itch.autenticacion.dto.RestablecerConEnlaceRequestDTO;
 import mx.edu.itch.autenticacion.entity.Credencial;
 import mx.edu.itch.autenticacion.exception.RecursoNoEncontradoException;
 import mx.edu.itch.autenticacion.exception.ServicioNoDisponibleException;
+import mx.edu.itch.autenticacion.exception.SinPermisoException;
 import mx.edu.itch.autenticacion.exception.ValidacionException;
 import mx.edu.itch.autenticacion.repository.CredencialRepository;
 
@@ -72,6 +73,9 @@ public class EnlaceRestablecerService {
         Credencial credencial = credencialRepository.findByUsuarioId(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException(
                         "El usuario " + usuarioId + " no tiene cuenta para iniciar sesion"));
+        if (credencial.isSuperAdministrador() && !solicitante.esSuperAdministrador()) {
+            throw new SinPermisoException("Solo el super administrador puede restablecer la contrasena del super administrador");
+        }
         byte[] bytes = new byte[32];
         azar.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

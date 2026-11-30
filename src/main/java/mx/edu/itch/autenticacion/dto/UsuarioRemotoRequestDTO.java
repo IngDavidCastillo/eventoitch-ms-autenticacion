@@ -20,4 +20,7 @@ public class UsuarioRemotoRequestDTO {
     private String tipoUsuario;
     /** true: la cuenta nace con el correo verificado (la crea un ADMINISTRADOR); null/false: ms-usuarios manda el codigo. */
     private Boolean emailVerificado;
+
+    /** Solo lo manda el sistema al arrancar para crear el SUPER ADMINISTRADOR. */
+    private Boolean superAdministrador;
 }
