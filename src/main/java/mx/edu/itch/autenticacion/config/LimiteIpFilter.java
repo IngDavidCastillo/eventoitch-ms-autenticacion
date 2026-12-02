@@ -55,7 +55,9 @@ public class LimiteIpFilter extends OncePerRequestFilter {
                 new Regla("password-temporal", "/api/v1/auth/password/temporal", loginPorMinuto, 60),
                 // El token del enlace es largo y al azar; esto solo frena a quien lo intente adivinar a lo loco
                 new Regla("restablecer", "/api/v1/auth/password/restablecer", 20, 900),
-                new Regla("registro", "/api/v1/auth/registro", registroPorHora, 3600));
+                new Regla("registro", "/api/v1/auth/registro", registroPorHora, 3600),
+                // Verificar un QR de credencial es publico: se limita para que nadie lo use para barrer cuentas
+                new Regla("credencial-verificar", "/api/v1/auth/credencial/verificar", loginPorMinuto, 60));
     }
 
     @Override
