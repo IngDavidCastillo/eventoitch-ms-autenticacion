@@ -4,10 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -15,15 +11,14 @@ import mx.edu.itch.autenticacion.client.UsuariosClient;
 import mx.edu.itch.autenticacion.dto.CredencialQrDTOs.VerificacionQrDTO;
 import mx.edu.itch.autenticacion.dto.UsuarioRemotoResponseDTO;
 
-/** QR de identidad: firma, vigencia de 2 minutos, cuenta inactiva y codigos falsos. */
+/** QR de identidad fijo: firma, cuenta inactiva y codigos falsos. */
 class CredencialQrServiceTest {
 
     private static final String SECRETO = "una-llave-de-prueba-muy-larga-con-mas-de-32-caracteres!";
     private final UsuariosClient usuarios = mock(UsuariosClient.class);
-    private final Instant ahora = Instant.parse("2026-12-07T15:00:00Z");
 
-    private CredencialQrService servicio(Instant cuando) {
-        return new CredencialQrService(SECRETO, 120, usuarios, Clock.fixed(cuando, ZoneOffset.UTC));
+    private CredencialQrService servicio() {
+        return new CredencialQrService(SECRETO, usuarios);
     }
 
     private UsuarioRemotoResponseDTO perfil(String estado) {
@@ -45,8 +40,8 @@ class CredencialQrServiceTest {
 
     @Test
     void codigoRecienEmitidoEsValidoYNoTraeCorreo() {
-        String codigo = servicio(ahora).emitir(15L).codigo();
-        VerificacionQrDTO r = servicio(ahora.plusSeconds(60)).verificar(codigo);
+        String codigo = servicio().emitir(15L).codigo();
+        VerificacionQrDTO r = servicio().verificar(codigo);
         assertThat(r.valido()).isTrue();
         assertThat(r.motivo()).isEqualTo("VALIDO");
         assertThat(r.persona().nombre()).isEqualTo("Ana");
@@ -55,36 +50,32 @@ class CredencialQrServiceTest {
     }
 
     @Test
-    void despuesDeDosMinutosVence() {
-        String codigo = servicio(ahora).emitir(15L).codigo();
-        assertThat(servicio(ahora.plusSeconds(120)).verificar(codigo).motivo()).isEqualTo("VENCIDO");
+    void elCodigoEsFijoParaLaMismaPersona() {
+        assertThat(servicio().emitir(15L).codigo()).isEqualTo(servicio().emitir(15L).codigo());
     }
 
     @Test
-    void cambiarElIdOLaFechaRompeLaFirma() {
-        String codigo = servicio(ahora).emitir(15L).codigo();
+    void cambiarElIdRompeLaFirma() {
+        String codigo = servicio().emitir(15L).codigo();
         String[] p = codigo.split("\\.");
-        assertThat(servicio(ahora).verificar("16." + p[1] + "." + p[2]).motivo()).isEqualTo("INVALIDO");
-        assertThat(servicio(ahora).verificar(p[0] + "." + (Long.parseLong(p[1]) + 3600) + "." + p[2]).motivo())
-                .isEqualTo("INVALIDO");
-        assertThat(servicio(ahora).verificar("15").motivo()).isEqualTo("INVALIDO");
-        assertThat(servicio(ahora).verificar("basura.x.@@@").motivo()).isEqualTo("INVALIDO");
-        assertThat(servicio(ahora).verificar(null).motivo()).isEqualTo("INVALIDO");
+        assertThat(servicio().verificar("16." + p[1]).motivo()).isEqualTo("INVALIDO");
+        assertThat(servicio().verificar("15").motivo()).isEqualTo("INVALIDO");
+        assertThat(servicio().verificar("basura.x.@@@").motivo()).isEqualTo("INVALIDO");
+        assertThat(servicio().verificar(null).motivo()).isEqualTo("INVALIDO");
     }
 
     @Test
     void otraLlaveNoLoAcepta() {
-        String codigo = servicio(ahora).emitir(15L).codigo();
-        CredencialQrService otro = new CredencialQrService(SECRETO + "x", 120, usuarios,
-                Clock.fixed(ahora, ZoneOffset.UTC));
+        String codigo = servicio().emitir(15L).codigo();
+        CredencialQrService otro = new CredencialQrService(SECRETO + "x", usuarios);
         assertThat(otro.verificar(codigo).valido()).isFalse();
     }
 
     @Test
     void cuentaInactivaNoEsValida() {
-        String codigo = servicio(ahora).emitir(15L).codigo();
+        String codigo = servicio().emitir(15L).codigo();
         when(usuarios.buscarPorId(15L)).thenReturn(perfil("INACTIVO"));
-        VerificacionQrDTO r = servicio(ahora).verificar(codigo);
+        VerificacionQrDTO r = servicio().verificar(codigo);
         assertThat(r.valido()).isFalse();
         assertThat(r.motivo()).isEqualTo("INACTIVO");
     }

@@ -1,15 +1,13 @@
 package mx.edu.itch.autenticacion.dto;
 
-import java.time.Instant;
-
 /** DTOs del QR de identidad de la credencial digital. */
 public final class CredencialQrDTOs {
 
     private CredencialQrDTOs() {
     }
 
-    /** El codigo que va dentro del QR y cuando deja de valer. */
-    public record CodigoQrDTO(String codigo, Instant venceEn, long segundos) {
+    /** El codigo fijo que va dentro del QR. */
+    public record CodigoQrDTO(String codigo) {
     }
 
     /** Cuerpo de POST /credencial/verificar. */
@@ -22,10 +20,9 @@ public final class CredencialQrDTOs {
     }
 
     /**
-     * valido=true solo si la firma es correcta, no ha vencido y la cuenta esta ACTIVA.
-     * motivo: VALIDO, INVALIDO (no lo firmo EventoITCH), VENCIDO, INACTIVO o NO_EXISTE.
+     * valido=true solo si la firma es correcta y la cuenta esta ACTIVA.
+     * motivo: VALIDO, INVALIDO (no lo firmo EventoITCH), INACTIVO o NO_EXISTE.
      */
-    public record VerificacionQrDTO(boolean valido, String motivo, String mensaje, PersonaQrDTO persona,
-            Instant venceEn) {
+    public record VerificacionQrDTO(boolean valido, String motivo, String mensaje, PersonaQrDTO persona) {
     }
 }
