@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import mx.edu.itch.autenticacion.dto.CredencialQrDTOs;
+import mx.edu.itch.autenticacion.service.CredencialQrService;
 import mx.edu.itch.autenticacion.config.DatosCliente;
 import mx.edu.itch.autenticacion.config.UsuarioAutenticado;
 import mx.edu.itch.autenticacion.dto.AccesoResponseDTO;
@@ -57,6 +59,7 @@ public class AuthController {
     private final EnlaceRestablecerService enlaceRestablecerService;
     private final DosPasosService dosPasosService;
     private final LlaveAccesoService llaveAccesoService;
+    private final CredencialQrService credencialQrService;
 
     /** Publico: solo ESTUDIANTE o INVITADO. */
     @PostMapping("/registro")
@@ -204,6 +207,24 @@ public class AuthController {
     public ResponseEntity<Void> logout(@AuthenticationPrincipal UsuarioAutenticado solicitante) {
         authService.logout(solicitante);
         return ResponseEntity.noContent().build();
+    }
+
+    /** QR de identidad de mi credencial: codigo firmado que vence en 2 minutos. */
+    @GetMapping("/credencial/qr")
+    public CredencialQrDTOs.CodigoQrDTO miCredencialQr(@AuthenticationPrincipal UsuarioAutenticado solicitante) {
+        return credencialQrService.emitir(solicitante.usuarioId());
+    }
+
+    /** ADMINISTRADOR: el QR de identidad de cualquier cuenta. */
+    @GetMapping("/admin/usuarios/{usuarioId}/credencial/qr")
+    public CredencialQrDTOs.CodigoQrDTO credencialQrDe(@PathVariable Long usuarioId) {
+        return credencialQrService.emitir(usuarioId);
+    }
+
+    /** Publico: quien escanea el QR ve si la credencial es valida y de quien es. */
+    @PostMapping("/credencial/verificar")
+    public CredencialQrDTOs.VerificacionQrDTO verificarCredencial(@RequestBody CredencialQrDTOs.VerificarQrRequestDTO cuerpo) {
+        return credencialQrService.verificar(cuerpo == null ? null : cuerpo.codigo());
     }
 
     /** Lo usan el frontend y otros servicios para saber si el token sigue vigente. */
