@@ -51,7 +51,9 @@ public class SecurityConfig {
                 // Swagger (documentacion de la API): publico; se apaga con SWAGGER_HABILITADO=false
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login", "/api/v1/auth/login/dos-pasos", "/api/v1/auth/login/llave", "/api/v1/auth/login/llave/opciones", "/api/v1/auth/password/temporal", "/api/v1/auth/password/restablecer").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/registro", "/api/v1/auth/login", "/api/v1/auth/login/dos-pasos", "/api/v1/auth/login/llave", "/api/v1/auth/login/llave/opciones", "/api/v1/auth/password/temporal", "/api/v1/auth/password/restablecer", "/api/v1/auth/credencial/verificar").permitAll()
+                // QR de identidad de otra cuenta: solo ADMINISTRADOR
+                .requestMatchers(HttpMethod.GET, "/api/v1/auth/admin/usuarios/*/credencial/qr").hasRole("ADMINISTRADOR")
                 // Crear cuentas de cualquier rol: solo ADMINISTRADOR
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin/registro").hasRole("ADMINISTRADOR")
                 // Restablecer la contrasena de otra cuenta: solo ADMINISTRADOR

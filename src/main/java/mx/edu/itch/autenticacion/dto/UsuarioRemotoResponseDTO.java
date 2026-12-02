@@ -18,6 +18,12 @@ public class UsuarioRemotoResponseDTO {
 
     private Long id;
     private String email;
+    // Para verificar la credencial (QR de identidad)
+    private String nombre;
+    private String apellidos;
+    private String numeroControl;
+    private String rfc;
+    private String fotografiaUrl;
     private String tipoUsuario;
     private String estado;
     /** false: no ha confirmado su correo y no puede iniciar sesion. null (ms-usuarios viejo) = se toma como verificado. */
