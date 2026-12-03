@@ -209,7 +209,7 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
-    /** QR de identidad de mi credencial: codigo firmado que vence en 2 minutos. */
+    /** QR de identidad de mi credencial: codigo firmado fijo de la persona. */
     @GetMapping("/credencial/qr")
     public CredencialQrDTOs.CodigoQrDTO miCredencialQr(@AuthenticationPrincipal UsuarioAutenticado solicitante) {
         return credencialQrService.emitir(solicitante.usuarioId());
